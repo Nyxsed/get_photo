@@ -1,0 +1,46 @@
+"""Настройки проекта.
+
+Здесь и только здесь собраны константы и пути. Секреты читаются из переменных
+окружения, чтобы их было удобно держать вне репозитория:
+
+* ``VK_CLIENT_ID``     — id Standalone-приложения;
+* ``VK_CLIENT_SECRET`` — защищённый ключ приложения (нужен только для обмена code);
+* ``VK_TOKEN``         — готовый access_token: позволяет запускать без вопросов в консоли;
+* ``VK_API_VERSION``   — версия API.
+"""
+
+from __future__ import annotations
+
+import os
+from pathlib import Path
+
+# --- Пути -------------------------------------------------------------------
+# config.py лежит в scripts/, значит корень проекта — на уровень выше.
+PROJECT_ROOT: Path = Path(__file__).resolve().parents[1]
+
+DATA_DIR: Path = PROJECT_ROOT / "data"
+IMAGES_DIR: Path = PROJECT_ROOT / "vk_images"
+STATE_FILE: Path = DATA_DIR / "downloaded.json"
+
+# --- VK OAuth ---------------------------------------------------------------
+CLIENT_ID: str = os.environ.get("VK_CLIENT_ID", "7867126")
+CLIENT_SECRET: str = os.environ.get("VK_CLIENT_SECRET", "")
+
+REDIRECT_URI: str = "https://oauth.vk.ru/blank.html"
+SCOPES: tuple[str, ...] = ("friends", "photos", "wall", "fave", "offline")
+
+AUTHORIZE_URL: str = "https://oauth.vk.ru/authorize"
+TOKEN_URL: str = "https://oauth.vk.ru/access_token"
+
+# --- VK API -----------------------------------------------------------------
+API_VERSION: str = os.environ.get("VK_API_VERSION", "5.199")
+API_BASE: str = "https://api.vk.ru/method"
+
+#: (connect, read) в секундах — без таймаута запрос может висеть бесконечно.
+REQUEST_TIMEOUT: tuple[float, float] = (10.0, 60.0)
+
+#: Сколько раз повторять запрос при сетевых сбоях и rate limit.
+MAX_RETRIES: int = 5
+
+#: Максимальный размер страницы fave.getPhotos по документации VK — 50.
+PAGE_SIZE: int = 50
