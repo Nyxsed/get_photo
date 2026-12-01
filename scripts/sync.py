@@ -20,18 +20,25 @@ class SyncStats:
     downloaded: int = 0
     skipped: int = 0
     failed: int = 0
+    #: Отложенные фото, пропущенные без попытки загрузки.
+    deferred: int = 0
+    #: Неудачи этого запуска по отложенным фото (входят в ``failed``).
+    failed_deferred: int = 0
     pages: int = 0
     failures: list[str] = field(default_factory=list)
 
     @property
     def considered(self) -> int:
-        return self.downloaded + self.skipped + self.failed
+        return self.downloaded + self.skipped + self.failed + self.deferred
 
     def summary(self) -> str:
-        return (
+        text = (
             f"страниц: {self.pages}, новых: {self.downloaded}, "
             f"пропущено: {self.skipped}, ошибок: {self.failed}"
         )
+        if self.deferred:
+            text += f", отложенных: {self.deferred}"
+        return text
 
 
 def fetch_fave_photos(
@@ -44,6 +51,8 @@ def fetch_fave_photos(
     limit: int = 0,
     stop_after_known: int = 1,
     dry_run: bool = False,
+    defer_after: int = config.DEFER_AFTER_RUNS,
+    retry_deferred: bool = False,
 ) -> SyncStats:
     """Пройти по ``fave.getPhotos`` и скачать фото, которых нет в журнале.
 
@@ -56,6 +65,9 @@ def fetch_fave_photos(
     ошибок дошёл до штатной остановки или до конца списка. Если метка уже
     стоит (был лимит, сбой, Ctrl+C), список проходится целиком.
 
+    Фото, которое сервер не смог отдать ``defer_after`` запусков, откладывается:
+    дальше оно пропускается и снять метку не мешает.
+
     Источник правды — журнал ``data/downloaded.json``, а не содержимое папки:
     ``vk_images/`` можно чистить вручную, и это не приведёт к повторной загрузке.
     Чтобы перекачать всё заново, удалите журнал.
@@ -65,14 +77,22 @@ def fetch_fave_photos(
     :param stop_after_known: остановиться на N-м по счёту известном фото подряд
         (по умолчанию 1 — сразу на первом; 0 — пройти список до конца).
     :param dry_run: только показать, что было бы скачано.
+    :param defer_after: после скольких неудачных запусков откладывать фото.
+    :param retry_deferred: снова пробовать отложенные (список проходится целиком).
     """
     stats = stats or SyncStats()
     known = state.load()
+    failures = state.load_failures()
+    # Новые фото в начале списка сдвигают offset, и фото может встретиться дважды.
+    attempted: set[str] = set()
     consecutive_known = 0
     offset = 0
     complete = False
     if stop_after_known and state.is_incomplete():
         log.info("Прошлый обход не завершён — проверяю весь список.")
+        stop_after_known = 0
+    if retry_deferred:
+        # Отложенные могут лежать ниже уже скачанных.
         stop_after_known = 0
 
     try:
@@ -97,11 +117,19 @@ def fetch_fave_photos(
                         log.info("Фото %s уже скачано — обработка завершена.", photo_id)
                         complete = True
                         return stats
-                else:
-                    consecutive_known = 0
-                    if not dry_run:
-                        state.mark_incomplete()
-                    _download_one(downloader, state, stats, photo, photo_id, dry_run=dry_run)
+                elif photo_id not in attempted:
+                    attempted.add(photo_id)
+                    # Отложенное — не «известное» и не новое: счётчик не трогаем.
+                    if failures.get(photo_id, 0) >= defer_after and not retry_deferred:
+                        stats.deferred += 1
+                    else:
+                        consecutive_known = 0
+                        if not dry_run:
+                            state.mark_incomplete()
+                        _download_one(
+                            downloader, state, stats, photo, photo_id,
+                            dry_run=dry_run, defer_after=defer_after,
+                        )
 
                 if limit and stats.downloaded >= limit:
                     log.info("Достигнут лимит новых фото (%s).", limit)
@@ -115,8 +143,9 @@ def fetch_fave_photos(
         # Сохраняем прогресс даже при Ctrl+C: журнал — единственный источник правды.
         if not dry_run:
             state.save()
-            # Метку снимаем только после успешной записи журнала.
-            if complete and not stats.failed:
+            state.save_failures()
+            # Метку снимаем только после успешной записи журнала и списка неудач.
+            if complete and stats.failed == stats.failed_deferred:
                 state.mark_complete()
     return stats
 
@@ -128,13 +157,12 @@ def _download_one(
     photo: dict,
     photo_id: str,
     dry_run: bool,
+    defer_after: int,
 ) -> None:
     best = pick_best_size(photo.get("sizes"))
     if best is None:
-        stats.failed += 1
-        message = f"{photo_id}: нет доступных размеров"
-        stats.failures.append(message)
-        log.error(message)
+        error = DownloadError(f"{photo_id}: нет доступных размеров", photo_fault=True)
+        _register_failure(state, stats, photo_id, error, dry_run, defer_after)
         return
 
     if dry_run:
@@ -151,10 +179,34 @@ def _download_one(
     try:
         downloader.download(photo_id, str(best["url"]))
     except DownloadError as exc:
-        stats.failed += 1
-        stats.failures.append(str(exc))
-        log.error("Не скачано: %s", exc)
+        _register_failure(state, stats, photo_id, exc, dry_run, defer_after)
         return
 
     state.add(photo_id)
+    state.clear_failure(photo_id)
     stats.downloaded += 1
+
+
+def _register_failure(
+    state: StateStore,
+    stats: SyncStats,
+    photo_id: str,
+    error: DownloadError,
+    dry_run: bool,
+    defer_after: int,
+) -> None:
+    stats.failed += 1
+    stats.failures.append(str(error))
+    log.error("Не скачано: %s", error)
+
+    count = state.load_failures().get(photo_id, 0)
+    if error.photo_fault and not dry_run:
+        count = state.record_failure(photo_id)
+        if count == defer_after:
+            log.warning(
+                "%s не скачивается %s-й запуск — откладываю. Повторить: --retry-deferred.",
+                photo_id,
+                count,
+            )
+    if count >= defer_after:
+        stats.failed_deferred += 1

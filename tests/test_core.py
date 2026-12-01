@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import io
 import json
 import sys
 import tempfile
@@ -145,7 +146,9 @@ class DownloaderTests(unittest.TestCase):
         from scripts.downloader import DownloadError
 
         with tempfile.TemporaryDirectory() as tmp:
-            downloader = PhotoDownloader(Path(tmp), session=FakeSession(FakeResponse([])))
+            downloader = PhotoDownloader(
+                Path(tmp), session=FakeSession(FakeResponse([])), max_retries=0
+            )
             with self.assertRaises(DownloadError):
                 downloader.download("-1_3", "http://example/empty.jpg")
             self.assertEqual(list(Path(tmp).iterdir()), [])
@@ -435,6 +438,188 @@ class SecretTests(unittest.TestCase):
         with mock.patch.dict("os.environ", {"VK_TOKEN": ""}):
             with self.assertRaises(auth.AuthError):
                 auth.get_token(prompt=closed, out=lambda _: None)
+
+
+def _http_response(status: int, body: bytes = b"data") -> requests.Response:
+    response = requests.Response()
+    response.status_code = status
+    response.raw = io.BytesIO(body)
+    return response
+
+
+class SequenceSession:
+    """На каждый вызов отдаёт следующий ответ или бросает следующую ошибку."""
+
+    def __init__(self, *outcomes) -> None:
+        self.outcomes = list(outcomes)
+        self.calls = 0
+
+    def get(self, *args, **kwargs):
+        outcome = self.outcomes[self.calls]
+        self.calls += 1
+        if isinstance(outcome, BaseException):
+            raise outcome
+        return outcome
+
+
+class DownloadRetryTests(unittest.TestCase):
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.directory = Path(tmp.name)
+        patcher = mock.patch("scripts.downloader.time.sleep")
+        self.sleep = patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def download(self, session) -> Path:
+        return PhotoDownloader(self.directory, session=session, max_retries=3).download("1_1", "u")
+
+    def test_recovers_after_temporary_failures(self) -> None:
+        session = SequenceSession(
+            requests.ConnectionError("reset"), _http_response(503), _http_response(200)
+        )
+        self.assertEqual(self.download(session).read_bytes(), b"data")
+        self.assertEqual([call.args[0] for call in self.sleep.call_args_list], [2, 4])
+
+    def test_empty_and_short_bodies_are_retried(self) -> None:
+        short = FakeResponse([b"ab"])
+        short.headers = {"Content-Length": "5"}
+        session = SequenceSession(FakeResponse([]), short, FakeResponse([b"abcde"]))
+        self.assertEqual(self.download(session).read_bytes(), b"abcde")
+
+    def check_final_error(self, make_outcome, calls: int, photo_fault: bool) -> None:
+        session = SequenceSession(*[make_outcome() for _ in range(4)])
+        with self.assertRaises(DownloadError) as caught:
+            self.download(session)
+        self.assertEqual(session.calls, calls)
+        self.assertEqual(caught.exception.photo_fault, photo_fault)
+        self.assertEqual(list(self.directory.iterdir()), [])
+
+    def test_network_error_is_not_blamed_on_photo(self) -> None:
+        self.check_final_error(lambda: requests.Timeout("slow"), calls=4, photo_fault=False)
+
+    def test_unavailable_server_is_not_blamed_on_photo(self) -> None:
+        self.check_final_error(lambda: _http_response(503), calls=4, photo_fault=False)
+
+    def test_not_found_is_not_retried(self) -> None:
+        self.check_final_error(lambda: _http_response(404), calls=1, photo_fault=True)
+
+    def test_internal_error_is_retried_and_blamed(self) -> None:
+        self.check_final_error(lambda: _http_response(500), calls=4, photo_fault=True)
+
+    def test_disk_error_is_not_retried_or_blamed(self) -> None:
+        with mock.patch.object(Path, "open", side_effect=OSError("disk full")):
+            self.check_final_error(lambda: _http_response(200), calls=1, photo_fault=False)
+
+
+class BrokenPhotoDownloader(FlakyDownloader):
+    """Фото ``bad`` падает; ``photo_fault`` — идёт ли неудача в счёт."""
+
+    def __init__(self, bad: str = "1_2", photo_fault: bool = True) -> None:
+        super().__init__()
+        self.broken, self.photo_fault = bad, photo_fault
+
+    def download(self, photo_id: str, url: str) -> None:
+        if photo_id == self.broken:
+            raise DownloadError(photo_id, photo_fault=self.photo_fault)
+        super().download(photo_id, url)
+
+
+class DeferTests(TempStateCase):
+    """Вечно битое фото через несколько запусков перестаёт держать метку."""
+
+    def run_sync(self, downloader=None, client=None, **kwargs):
+        downloader = downloader or BrokenPhotoDownloader()
+        client = client or PagedVkClient()
+        return fetch_fave_photos(client, downloader, StateStore(self.path), **kwargs)
+
+    def counts(self) -> dict[str, int]:
+        return StateStore(self.path).load_failures()
+
+    def incomplete(self) -> bool:
+        return StateStore(self.path).is_incomplete()
+
+    def defer(self) -> None:
+        for _ in range(3):
+            self.run_sync()
+
+    def test_deferred_on_third_run(self) -> None:
+        for expected in (1, 2):
+            self.run_sync()
+            self.assertEqual(self.counts(), {"1_2": expected})
+            self.assertTrue(self.incomplete())
+        stats = self.run_sync()
+        self.assertEqual(stats.failed, 1)
+        self.assertFalse(self.incomplete())
+
+    def test_deferred_is_not_attempted(self) -> None:
+        self.defer()
+        stats = self.run_sync(stop_after_known=0)
+        self.assertEqual((stats.failed, stats.deferred), (0, 1))
+        self.assertEqual(self.counts(), {"1_2": 3})
+        self.assertFalse(self.incomplete())
+
+    def test_network_failures_are_not_counted(self) -> None:
+        for _ in range(4):
+            self.run_sync(BrokenPhotoDownloader(photo_fault=False))
+        self.assertEqual(self.counts(), {})
+        self.assertTrue(self.incomplete())
+
+    def test_other_failure_still_keeps_marker(self) -> None:
+        """В запуске, где одно фото отложено, другое упало по сети."""
+
+        class TwoBroken(BrokenPhotoDownloader):
+            def download(self, photo_id: str, url: str) -> None:
+                if photo_id == "1_3":
+                    raise DownloadError(photo_id)
+                super().download(photo_id, url)
+
+        for _ in range(3):
+            self.run_sync(TwoBroken())
+        self.assertEqual(self.counts(), {"1_2": 3})
+        self.assertTrue(self.incomplete())
+
+    def test_success_clears_counter(self) -> None:
+        self.run_sync()
+        self.run_sync(FlakyDownloader())
+        self.assertEqual(self.counts(), {})
+        self.assertFalse(StateStore(self.path).failures_path.exists())
+
+    def test_retry_deferred_downloads_recovered_photo(self) -> None:
+        self.defer()
+        downloader = FlakyDownloader()
+        self.run_sync(downloader, retry_deferred=True)
+        self.assertEqual(downloader.downloaded, ["1_2"])
+        self.assertEqual(self.counts(), {})
+
+    def test_failed_retry_does_not_restore_marker(self) -> None:
+        self.defer()
+        for photo_fault in (True, False):
+            stats = self.run_sync(
+                BrokenPhotoDownloader(photo_fault=photo_fault), retry_deferred=True
+            )
+            self.assertEqual(stats.failed, 1)
+            self.assertFalse(self.incomplete())
+
+    def test_photo_without_sizes_is_deferred(self) -> None:
+        for _ in range(3):
+            self.run_sync(client=FakeVkClient([[{"owner_id": 1, "id": 9}]]))
+        self.assertEqual(self.counts(), {"1_9": 3})
+        self.assertFalse(self.incomplete())
+
+    def test_repeated_in_one_run_counts_once(self) -> None:
+        self.run_sync(client=FakeVkClient([[_photo(1, 2)], [_photo(1, 2)]]))
+        self.assertEqual(self.counts(), {"1_2": 1})
+
+    def test_dry_run_does_not_count(self) -> None:
+        self.run_sync(client=FakeVkClient([[{"owner_id": 1, "id": 9}]]), dry_run=True)
+        self.assertEqual(list(self.path.parent.iterdir()), [])
+
+    def test_broken_failures_file_is_backed_up(self) -> None:
+        for text in ("{not json", '["1_2"]'):
+            StateStore(self.path).failures_path.write_text(text, encoding="utf-8")
+            self.assertEqual(self.counts(), {})
+        self.assertEqual(len(list(self.path.parent.glob("*.failed.broken*"))), 2)
 
 
 class DownloaderEdgeTests(unittest.TestCase):

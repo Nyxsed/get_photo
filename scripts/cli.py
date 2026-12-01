@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import logging
+import os
 import sys
 from pathlib import Path
 
@@ -45,8 +46,12 @@ def build_parser() -> argparse.ArgumentParser:
                         help="остановиться на N-м известном фото подряд (1 — сразу, 0 — пройти всё)")
     parser.add_argument("--full-scan", action="store_true",
                         help="пройти весь список, не останавливаясь на уже скачанных фото")
+    parser.add_argument("--retry-deferred", action="store_true",
+                        help="снова попробовать отложенные фото (пройти весь список)")
     parser.add_argument("--dry-run", action="store_true",
                         help="ничего не скачивать, только показать план")
+    parser.add_argument("--no-open", action="store_true",
+                        help="не открывать папку с фото в проводнике после загрузки")
     parser.add_argument("--token", default=None,
                         help="готовый access_token (иначе VK_TOKEN или запрос в консоли)")
     parser.add_argument("-v", "--verbose", action="store_true",
@@ -64,6 +69,17 @@ def _setup_logging(verbose: bool) -> None:
     )
     # На DEBUG urllib3 пишет URL запроса с параметрами, включая client_secret и code.
     logging.getLogger("urllib3").setLevel(logging.WARNING)
+
+
+def _open_folder(directory: Path) -> None:
+    """Открыть папку в проводнике Windows; на других системах ничего не делать."""
+    if sys.platform != "win32":
+        return
+    try:
+        os.startfile(directory)
+    except OSError as exc:
+        # Фото уже скачаны: из-за проводника запуск неудачным не считаем.
+        log.warning("Не удалось открыть папку %s: %s", directory, exc)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -92,6 +108,7 @@ def main(argv: list[str] | None = None) -> int:
             limit=args.limit,
             stop_after_known=0 if args.full_scan else args.stop_after_known,
             dry_run=args.dry_run,
+            retry_deferred=args.retry_deferred,
         )
     except KeyboardInterrupt:
         log.error("Прервано пользователем.")
@@ -113,10 +130,16 @@ def main(argv: list[str] | None = None) -> int:
         return 1
 
     log.info("Итог: %s", stats.summary())
+    if stats.deferred or stats.failed_deferred:
+        log.info("Отложенные фото (счётчик от %s) — в %s",
+                 config.DEFER_AFTER_RUNS, state.failures_path)
     if stats.failures:
         log.warning("Первые ошибки:")
         for message in stats.failures[:10]:
             log.warning("  - %s", message)
+    # При --dry-run счётчик downloaded растёт, хотя файлы не скачиваются.
+    if stats.downloaded and not args.dry_run and not args.no_open:
+        _open_folder(downloader.directory)
     return 0 if stats.failed == 0 else 1
 
 
