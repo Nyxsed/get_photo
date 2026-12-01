@@ -6,7 +6,8 @@
 * ``VK_CLIENT_ID``     — id Standalone-приложения;
 * ``VK_CLIENT_SECRET`` — защищённый ключ приложения (нужен только для обмена code);
 * ``VK_TOKEN``         — готовый access_token: позволяет запускать без вопросов в консоли;
-* ``VK_API_VERSION``   — версия API.
+* ``VK_API_VERSION``   — версия API;
+* ``TG_API_ID`` / ``TG_API_HASH`` — ключи приложения Telegram (https://my.telegram.org).
 """
 
 from __future__ import annotations
@@ -50,3 +51,12 @@ DEFER_AFTER_RUNS: int = 3
 
 #: Максимальный размер страницы fave.getPhotos по документации VK — 50.
 PAGE_SIZE: int = 50
+
+# --- Telegram («Избранное» = чат «Saved Messages») ---------------------------
+TG_API_ID: str = os.environ.get("TG_API_ID", "")
+TG_API_HASH: str = os.environ.get("TG_API_HASH", "")
+
+TG_MEDIA_DIR: Path = PROJECT_ROOT / "tg_media"
+TG_STATE_FILE: Path = DATA_DIR / "telegram_downloaded.json"
+#: Telethon сам допишет ``.session``. Файл даёт доступ к аккаунту — держим в data/.
+TG_SESSION: Path = DATA_DIR / "telegram"

@@ -10,4 +10,7 @@ venv/
 token.json
 data/
 vk_images/
+tg_media/
+*.session
+*.session-journal
 *.part

@@ -32,10 +32,9 @@ class SyncStats:
         return self.downloaded + self.skipped + self.failed + self.deferred
 
     def summary(self) -> str:
-        text = (
-            f"страниц: {self.pages}, новых: {self.downloaded}, "
-            f"пропущено: {self.skipped}, ошибок: {self.failed}"
-        )
+        text = f"новых: {self.downloaded}, пропущено: {self.skipped}, ошибок: {self.failed}"
+        if self.pages:
+            text = f"страниц: {self.pages}, " + text
         if self.deferred:
             text += f", отложенных: {self.deferred}"
         return text
@@ -162,7 +161,7 @@ def _download_one(
     best = pick_best_size(photo.get("sizes"))
     if best is None:
         error = DownloadError(f"{photo_id}: нет доступных размеров", photo_fault=True)
-        _register_failure(state, stats, photo_id, error, dry_run, defer_after)
+        register_failure(state, stats, photo_id, error, dry_run, defer_after)
         return
 
     if dry_run:
@@ -179,7 +178,7 @@ def _download_one(
     try:
         downloader.download(photo_id, str(best["url"]))
     except DownloadError as exc:
-        _register_failure(state, stats, photo_id, exc, dry_run, defer_after)
+        register_failure(state, stats, photo_id, exc, dry_run, defer_after)
         return
 
     state.add(photo_id)
@@ -187,7 +186,7 @@ def _download_one(
     stats.downloaded += 1
 
 
-def _register_failure(
+def register_failure(
     state: StateStore,
     stats: SyncStats,
     photo_id: str,

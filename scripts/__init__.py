@@ -8,9 +8,11 @@
 * :mod:`scripts.state`      — журнал уже скачанных фото (data/downloaded.json);
 * :mod:`scripts.downloader` — атомарная запись файлов и выбор лучшего размера;
 * :mod:`scripts.sync`       — сценарий обхода fave.getPhotos и пропуск известных;
+* :mod:`scripts.tg_client`  — «Избранное» Telegram через Telethon (вход, перебор, скачивание);
+* :mod:`scripts.tg_sync`    — обход «Избранного» Telegram по той же схеме, что и для VK;
 * :mod:`scripts.cli`        — разбор аргументов командной строки и вывод.
 """
 
-__version__ = "2.0.0"
+__version__ = "2.1.0"
 
 __all__ = ("__version__",)

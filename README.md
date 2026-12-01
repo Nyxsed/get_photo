@@ -1,6 +1,7 @@
 # vk_get_photo
 
-Скачивание фотографий из «Избранного» VK в локальную папку `vk_images/`.
+Скачивание фотографий из «Избранного» VK в локальную папку `vk_images/`
+и фото и видео из «Избранного» Telegram (чат Saved Messages) в `tg_media/`.
 
 ## Установка
 
@@ -75,6 +76,45 @@ python run.py --no-open
 (`#access_token=...`). Если переменная задана, запрашивается `code`
 (`#code=...`), который обменивается на токен. В коде ключ не хранится.
 
+## Telegram
+
+```powershell
+python run.py --source telegram            # докачать новые фото и видео
+python run.py --source telegram --dry-run  # только план
+```
+
+Остальные опции (`--limit`, `--full-scan`, `--retry-deferred`, `--no-open`,
+`--images-dir`, `--state-file`, `-v`) работают так же. `--max-pages`,
+`--page-size` и `--token` относятся только к VK.
+
+Bot API чужие чаты не читает, поэтому вход идёт как пользователь (MTProto,
+Telethon). Один раз нужно:
+
+1. на https://my.telegram.org → *API development tools* создать приложение
+   и получить `api_id` и `api_hash`;
+2. задать их в окружении:
+
+```powershell
+$env:TG_API_ID = "12345"
+$env:TG_API_HASH = "0123abcd..."
+```
+
+При первом запуске спросит телефон, код из Telegram и пароль 2FA (если он
+включён). Дальше работает файл сессии `data/telegram.session` — он равен
+доступу к аккаунту, лежит в игнорируемой `data/`; не публикуйте его. Выйти:
+удалить файл и завершить сеанс в Telegram → Устройства.
+
+Что скачивается: фото, фото «файлом» (`image/*`) и видео (`video/*`, включая
+гифки-mp4). Остальные файлы пропускаются. Имя файла — id сообщения
+(`tg_media/12345.jpg`, `12345.mp4`). Фото приходят в разрешении, в котором их
+хранит Telegram (сжатом); оригинал сохраняется только у присланного «файлом».
+
+Логика та же, что у VK: обход от новых к старым, остановка на первом известном
+сообщении, метка `telegram_downloaded.json.incomplete`, повторы и отложенные
+«вечно битые» файлы (`telegram_downloaded.json.failed`). Журнал Telegram
+отдельный: `data/telegram_downloaded.json`. Видео могут быть большими — для
+пробы используйте `--limit 5`.
+
 ## Структура
 
 ```
@@ -86,9 +126,11 @@ vk_get_photo/
 ├── data/
 │   ├── downloaded.json      # журнал уже скачанных фото (id owner_id + "_" + id)
 │   └── downloaded.json.failed  # счётчики неудач (появляется после сбоев)
-├── vk_images/               # сами фотографии
+├── vk_images/               # фотографии VK
+├── tg_media/                # фото и видео Telegram
 ├── tests/
-│   └── test_core.py         # проверки без сети: выбор размера, журнал, скачивание
+│   ├── test_core.py         # проверки без сети: выбор размера, журнал, скачивание
+│   └── test_telegram.py     # то же для Telegram, без входа в аккаунт
 └── scripts/
     ├── __init__.py
     ├── __main__.py          # python -m scripts
@@ -98,6 +140,8 @@ vk_get_photo/
     ├── state.py             # чтение/атомарная запись журнала
     ├── downloader.py        # выбор размера и загрузка файла (.part → rename)
     ├── sync.py              # сценарий обхода fave.getPhotos
+    ├── tg_client.py         # Telethon: вход, перебор «Избранного», выбор фото/видео
+    ├── tg_sync.py           # загрузка в .part → rename и обход для Telegram
     └── cli.py               # аргументы командной строки и логирование
 ```
 
@@ -137,6 +181,7 @@ id старого фото, обход может дойти до него не 
 | `VK_CLIENT_SECRET` | защищённый ключ (только для обмена `code`), необязателен |
 | `VK_TOKEN` | готовый токен для запуска без вопросов |
 | `VK_API_VERSION` | версия API, по умолчанию `5.199` |
+| `TG_API_ID`, `TG_API_HASH` | ключи приложения Telegram (обязательны для `--source telegram`) |
 
 Пути и таймауты — в `scripts/config.py`.
 
@@ -152,6 +197,6 @@ chcp 65001
 
 ## Безопасность
 
-`client_secret` и `access_token` — секреты. Не коммитьте их: `.gitignore`
+`client_secret`, `access_token`, `TG_API_HASH` и `data/telegram.session` — секреты. Не коммитьте их: `.gitignore`
 уже исключает `token.json` и `.env`. Если токен или пароль приложения
 попадали в репозиторий или в переписку — отзовите их в настройках VK.
