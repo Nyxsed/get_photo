@@ -13,6 +13,7 @@ import requests
 from . import __version__, auth, config
 from .api import VkApiError, VkClient, redact
 from .downloader import PhotoDownloader
+from .mover import move_files
 from .state import StateError, StateStore
 from .tg_client import TelegramError, TelegramSession
 from .tg_sync import MediaDownloader, fetch_saved_media
@@ -56,7 +57,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--dry-run", action="store_true",
                         help="ничего не скачивать, только показать план")
     parser.add_argument("--no-open", action="store_true",
-                        help="не открывать папку с фото в проводнике после загрузки")
+                        help="не открывать папку с фото в проводнике после загрузки и не предлагать перенос")
     parser.add_argument("--token", default=None,
                         help="готовый access_token VK (иначе VK_TOKEN или запрос в консоли)")
     parser.add_argument("-v", "--verbose", action="store_true",
@@ -85,6 +86,29 @@ def _open_folder(directory: Path) -> None:
     except OSError as exc:
         # Фото уже скачаны: из-за проводника запуск неудачным не считаем.
         log.warning("Не удалось открыть папку %s: %s", directory, exc)
+
+
+def _offer_move(directory: Path) -> bool:
+    """Спросить о переносе файлов в ``config.MOVE_DIR``; False — перенос не удался."""
+    # Без консоли (планировщик, CI) спрашивать некого.
+    if not config.MOVE_DIR or not sys.stdin or not sys.stdin.isatty():
+        return True
+    target = Path(config.MOVE_DIR)
+    try:
+        answer = input(f"Переносить в {target}? [y/N]: ")
+    except (EOFError, KeyboardInterrupt):
+        print()
+        return True
+    if answer.strip().lower() not in ("y", "yes", "д", "да"):
+        return True
+
+    try:
+        moved, failed = move_files(directory, target)
+    except OSError as exc:
+        log.error("Не удалось перенести в %s: %s", target, exc)
+        return False
+    log.info("Перенесено файлов: %s, ошибок: %s", moved, failed)
+    return failed == 0
 
 
 def _run(args: argparse.Namespace) -> tuple[SyncStats, Path, StateStore]:
@@ -167,6 +191,8 @@ def main(argv: list[str] | None = None) -> int:
     # При --dry-run счётчик downloaded растёт, хотя файлы не скачиваются.
     if stats.downloaded and not args.dry_run and not args.no_open:
         _open_folder(directory)
+        if not _offer_move(directory):
+            return 1
     return 0 if stats.failed == 0 else 1
 
 
