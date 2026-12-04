@@ -5,7 +5,7 @@
 Переменные окружения важнее ``.env``.
 
 * ``VK_CLIENT_ID``     — id приложения VK;
-* ``VK_AUTH_FLOW``     — ``vkid`` (vk2, только вход) или ``legacy`` (vk1, VK API);
+* ``VK_AUTH_FLOW``     — ``vkid`` (vk2) или ``legacy`` (vk1, VK API);
 * ``VK_CLIENT_SECRET`` — client_secret / service_token (необязателен);
 * ``VK_REDIRECT_URI``  — redirect URI из настроек приложения;
 * ``VK_TOKEN``         — готовый access_token: позволяет запускать без вопросов в консоли;
@@ -51,19 +51,19 @@ STATE_FILE: Path = DATA_DIR / "downloaded.json"
 MOVE_DIR: str = os.environ.get("MOVE_DIR", r"F:\img")
 
 # --- VK OAuth ---------------------------------------------------------------
-#: ``vkid``   — VK ID PKCE (vk2-токен, только вход: fave.getPhotos не работает);
-#: ``legacy`` — Implicit Flow (vk1-токен); новое приложение его не поддерживает.
-AUTH_FLOW: str = os.environ.get("VK_AUTH_FLOW", "vkid").strip().lower()
+#: ``legacy`` — Implicit Flow (vk1-токен, работает с photos.get);
+#: ``vkid``   — VK ID PKCE (vk2-токен, VK API его здесь не принимает).
+AUTH_FLOW: str = os.environ.get("VK_AUTH_FLOW", "legacy").strip().lower()
 
-#: Приложение VK ID. В legacy-режиме оно отвечает «Security Error».
-CLIENT_ID: str = os.environ.get("VK_CLIENT_ID") or "54941731"
+#: Приложение, которое в legacy-режиме выдаёт vk1-токен.
+CLIENT_ID: str = os.environ.get("VK_CLIENT_ID") or "54941881"
 #: client_secret для обмена code в legacy-режиме / service_token для VK ID.
 CLIENT_SECRET: str = os.environ.get("VK_CLIENT_SECRET", "")
 
 #: Должен совпадать с redirect URI, разрешённым для приложения.
 REDIRECT_URI: str = os.environ.get("VK_REDIRECT_URI", "https://oauth.vk.ru/blank.html")
-#: Для fave.getPhotos нужен доступ к фотографиям.
-SCOPES: tuple[str, ...] = ("photos", "offline")
+#: Для photos.get нужен доступ к фотографиям.
+SCOPES: tuple[str, ...] = ("photos",)
 
 AUTHORIZE_URL: str = "https://oauth.vk.ru/authorize"
 TOKEN_URL: str = "https://oauth.vk.ru/access_token"
@@ -86,7 +86,10 @@ DOWNLOAD_RETRIES: int = 3
 #: После скольких неудачных запусков фото откладывается и не мешает снять метку.
 DEFER_AFTER_RUNS: int = 3
 
-#: Максимальный размер страницы fave.getPhotos по документации VK — 50.
+#: Служебный альбом «Сохранённые фото» (id из photos.getAlbums с need_system=1).
+SAVED_ALBUM_ID: int = -15
+
+#: Размер страницы photos.get (API допускает и больше).
 PAGE_SIZE: int = 50
 
 # --- Telegram («Избранное» = чат «Saved Messages») ---------------------------

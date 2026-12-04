@@ -1,4 +1,4 @@
-"""Сценарий синхронизации «Избранного» с локальной папкой."""
+"""Сценарий синхронизации альбома «Сохранённые фото» с локальной папкой."""
 
 from __future__ import annotations
 
@@ -40,7 +40,7 @@ class SyncStats:
         return text
 
 
-def fetch_fave_photos(
+def fetch_saved_photos(
     client: VkClient,
     downloader: PhotoDownloader,
     state: StateStore,
@@ -53,9 +53,9 @@ def fetch_fave_photos(
     defer_after: int = config.DEFER_AFTER_RUNS,
     retry_deferred: bool = False,
 ) -> SyncStats:
-    """Пройти по ``fave.getPhotos`` и скачать фото, которых нет в журнале.
+    """Пройти по ``photos.get`` (альбом «Сохранённые фото») и скачать фото, которых нет в журнале.
 
-    Список «Избранного» отдаётся от новых к старым, поэтому по умолчанию
+    Альбом запрашивается с ``rev=1`` и отдаётся от новых к старым, поэтому по умолчанию
     обход прекращается на первом же фото, которое уже есть в журнале:
     всё, что ниже, скачано в прошлые запуски.
 
@@ -96,7 +96,15 @@ def fetch_fave_photos(
 
     try:
         while True:
-            payload = client.call("fave.getPhotos", count=page_size, offset=offset)
+            # Без owner_id метод берёт альбом владельца токена.
+            payload = client.call(
+                "photos.get",
+                album_id=config.SAVED_ALBUM_ID,
+                rev=1,
+                photo_sizes=1,
+                count=page_size,
+                offset=offset,
+            )
             items = payload.get("items") or []
             if not items:
                 log.debug("Страница пустая, обход завершён (offset=%s).", offset)

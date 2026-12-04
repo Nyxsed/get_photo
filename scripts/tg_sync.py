@@ -99,7 +99,7 @@ def fetch_saved_media(
 
     ``items`` — ленивый итератор от новых к старым: при остановке на известном
     id остальная история не запрашивается. Параметры как у
-    :func:`scripts.sync.fetch_fave_photos`.
+    :func:`scripts.sync.fetch_saved_photos`.
     """
     stats = stats or SyncStats()
     known = state.load()

@@ -17,7 +17,7 @@ from .mover import move_files
 from .state import StateError, StateStore
 from .tg_client import TelegramError, TelegramSession
 from .tg_sync import MediaDownloader, fetch_saved_media
-from .sync import SyncStats, fetch_fave_photos
+from .sync import SyncStats, fetch_saved_photos
 
 log = logging.getLogger(__name__)
 
@@ -25,14 +25,14 @@ log = logging.getLogger(__name__)
 def _page_size(raw: str) -> int:
     value = int(raw)
     if not 1 <= value <= 50:
-        raise argparse.ArgumentTypeError("страница fave.getPhotos: от 1 до 50")
+        raise argparse.ArgumentTypeError("страница photos.get: от 1 до 50")
     return value
 
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="vk_get_photo",
-        description="Скачивает фото (и видео из Telegram) из «Избранного» VK или Telegram.",
+        description="Скачивает сохранённые фото VK или фото и видео из «Избранного» Telegram.",
         formatter_class=argparse.ArgumentDefaultsHelpFormatter,
     )
     parser.add_argument("--source", choices=("vk", "telegram"), default="vk",
@@ -134,7 +134,7 @@ def _run(args: argparse.Namespace) -> tuple[SyncStats, Path, StateStore]:
 
     token = args.token or auth.get_token()
     downloader = PhotoDownloader(images_dir)
-    stats = fetch_fave_photos(
+    stats = fetch_saved_photos(
         client=VkClient(token),
         downloader=downloader,
         state=state,

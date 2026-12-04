@@ -4,9 +4,9 @@
 
 * ``legacy`` (по умолчанию) — Implicit Flow старого Standalone-приложения
   (``https://oauth.vk.ru/authorize``). Возвращает ``vk1``-токен, который умеет
-  вызывать методы VK API, включая ``fave.getPhotos``;
+  вызывать методы VK API;
 * ``vkid`` — OAuth 2.0 + PKCE сервиса VK ID (``https://id.vk.ru``). Возвращает
-  ``vk2``-токен: он годится только для входа, методы VK API им недоступны.
+  ``vk2``-токен: часть методов VK API (например, ``fave.getPhotos``) его не принимает.
 
 В режиме ``vkid``:
 
@@ -101,8 +101,7 @@ def build_authorize_url(code_challenge: str = "", state: str = "") -> str:
         params = {
             "response_type": "code",
             "client_id": config.CLIENT_ID,
-            # offline — право только старого OAuth, в VK ID его нет.
-            "scope": " ".join(s for s in config.SCOPES if s != "offline"),
+            "scope": " ".join(config.SCOPES),
             "redirect_uri": config.REDIRECT_URI,
             "state": state,
             "code_challenge": code_challenge,

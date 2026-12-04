@@ -1,4 +1,4 @@
-"""vk_get_photo — скачивание фотографий из «Избранного» VK.
+"""vk_get_photo — скачивание сохранённых фотографий VK.
 
 Пакет разбит по зонам ответственности:
 
@@ -7,7 +7,7 @@
 * :mod:`scripts.api`        — тонкий клиент VK API (таймауты, ретраи, ошибки);
 * :mod:`scripts.state`      — журнал уже скачанных фото (data/downloaded.json);
 * :mod:`scripts.downloader` — атомарная запись файлов и выбор лучшего размера;
-* :mod:`scripts.sync`       — сценарий обхода fave.getPhotos и пропуск известных;
+* :mod:`scripts.sync`       — сценарий обхода photos.get (сохранённые фото) и пропуск известных;
 * :mod:`scripts.tg_client`  — «Избранное» Telegram через Telethon (вход, перебор, скачивание);
 * :mod:`scripts.tg_sync`    — обход «Избранного» Telegram по той же схеме, что и для VK;
 * :mod:`scripts.cli`        — разбор аргументов командной строки и вывод.

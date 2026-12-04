@@ -19,7 +19,7 @@ from scripts import auth  # noqa: E402
 from scripts.api import VkApiError, VkClient  # noqa: E402
 from scripts.downloader import DownloadError, PhotoDownloader, pick_best_size  # noqa: E402
 from scripts.state import StateError, StateStore  # noqa: E402
-from scripts.sync import fetch_fave_photos  # noqa: E402
+from scripts.sync import fetch_saved_photos  # noqa: E402
 
 
 class PickBestSizeTests(unittest.TestCase):
@@ -177,7 +177,7 @@ class DownloaderTests(unittest.TestCase):
 
 
 class FakeVkClient:
-    """Отдаёт заранее заданные страницы fave.getPhotos."""
+    """Отдаёт заранее заданные страницы photos.get."""
 
     def __init__(self, pages: list[list[dict]]) -> None:
         self.pages = pages
@@ -213,7 +213,7 @@ class SyncTests(unittest.TestCase):
             client = FakeVkClient([[_photo(1, 1), _photo(1, 2)]])
             downloader = FakeDownloader()
 
-            stats = fetch_fave_photos(client, downloader, state, page_size=2)
+            stats = fetch_saved_photos(client, downloader, state, page_size=2)
 
             self.assertEqual(downloader.downloaded, ["1_1", "1_2"])
             self.assertEqual(stats.downloaded, 2)
@@ -228,7 +228,7 @@ class SyncTests(unittest.TestCase):
             client = FakeVkClient([[_photo(1, 1), _photo(1, 2), _photo(1, 3)]])
             downloader = FakeDownloader()
 
-            stats = fetch_fave_photos(client, downloader, state, page_size=3)
+            stats = fetch_saved_photos(client, downloader, state, page_size=3)
 
             self.assertEqual(downloader.downloaded, ["1_1"])
             self.assertEqual(stats.skipped, 1)
@@ -242,7 +242,7 @@ class SyncTests(unittest.TestCase):
             client = FakeVkClient([[_photo(1, 1)], [_photo(1, 2)]])
             downloader = FakeDownloader()
 
-            stats = fetch_fave_photos(client, downloader, state, page_size=1)
+            stats = fetch_saved_photos(client, downloader, state, page_size=1)
 
             self.assertEqual(downloader.downloaded, [])
             self.assertEqual(stats.skipped, 1)
@@ -255,7 +255,7 @@ class SyncTests(unittest.TestCase):
             client = FakeVkClient([[_photo(1, 1), _photo(1, 2), _photo(1, 3)]])
             downloader = FakeDownloader()
 
-            stats = fetch_fave_photos(client, downloader, state, page_size=3, stop_after_known=0)
+            stats = fetch_saved_photos(client, downloader, state, page_size=3, stop_after_known=0)
 
             self.assertEqual(downloader.downloaded, ["1_3"])
             self.assertEqual(stats.skipped, 2)
@@ -269,7 +269,7 @@ class SyncTests(unittest.TestCase):
             client = FakeVkClient([[_photo(1, 1)]])
             downloader = PhotoDownloader(images, session=FakeSession(FakeResponse([b"x"])))
 
-            stats = fetch_fave_photos(client, downloader, state, page_size=1)
+            stats = fetch_saved_photos(client, downloader, state, page_size=1)
 
             self.assertEqual(stats.skipped, 1)
             self.assertEqual(stats.downloaded, 0)
@@ -281,7 +281,7 @@ class SyncTests(unittest.TestCase):
             client = FakeVkClient([[_photo(1, 1), _photo(1, 2), _photo(1, 3)]])
             downloader = FakeDownloader()
 
-            stats = fetch_fave_photos(client, downloader, state, page_size=3, limit=2)
+            stats = fetch_saved_photos(client, downloader, state, page_size=3, limit=2)
 
             self.assertEqual(downloader.downloaded, ["1_1", "1_2"])
             self.assertEqual(stats.downloaded, 2)
@@ -294,7 +294,7 @@ class SyncTests(unittest.TestCase):
             client = FakeVkClient([[_photo(1, 1)]])
             downloader = FakeDownloader()
 
-            stats = fetch_fave_photos(client, downloader, state, page_size=1, dry_run=True)
+            stats = fetch_saved_photos(client, downloader, state, page_size=1, dry_run=True)
 
             self.assertEqual(downloader.downloaded, [])
             self.assertEqual(stats.downloaded, 1)
@@ -316,7 +316,7 @@ class SyncTests(unittest.TestCase):
 
             downloader.download = broken  # type: ignore[method-assign]
 
-            stats = fetch_fave_photos(client, downloader, state, page_size=2)
+            stats = fetch_saved_photos(client, downloader, state, page_size=2)
 
             self.assertEqual(stats.failed, 1)
             self.assertEqual(stats.downloaded, 1)
@@ -353,7 +353,7 @@ class ResumeTests(TempStateCase):
     """Пропуски прошлого запуска должны докачиваться обычным запуском."""
 
     def run_sync(self, downloader, **kwargs):
-        return fetch_fave_photos(PagedVkClient(), downloader, StateStore(self.path), **kwargs)
+        return fetch_saved_photos(PagedVkClient(), downloader, StateStore(self.path), **kwargs)
 
     def assert_resumed(self, expected: list[str]) -> None:
         second = FlakyDownloader()
@@ -439,7 +439,7 @@ class SecretTests(unittest.TestCase):
 
     def test_api_error_is_redacted(self) -> None:
         with self.assertRaises(VkApiError) as caught:
-            VkClient("t", max_retries=0, session=LeakySession()).call("fave.getPhotos")
+            VkClient("t", max_retries=0, session=LeakySession()).call("photos.get")
         self.assert_clean(caught.exception)
 
     def test_exchange_error_is_redacted(self) -> None:
@@ -569,7 +569,7 @@ class DeferTests(TempStateCase):
     def run_sync(self, downloader=None, client=None, **kwargs):
         downloader = downloader or BrokenPhotoDownloader()
         client = client or PagedVkClient()
-        return fetch_fave_photos(client, downloader, StateStore(self.path), **kwargs)
+        return fetch_saved_photos(client, downloader, StateStore(self.path), **kwargs)
 
     def counts(self) -> dict[str, int]:
         return StateStore(self.path).load_failures()
