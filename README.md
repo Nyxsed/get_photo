@@ -67,9 +67,9 @@ python run.py -v              # подробный лог
 Авторизация идёт через сервис VK ID (OAuth 2.0 + PKCE): ссылка ведёт на
 `https://id.vk.ru/authorize`, после подтверждения браузер возвращается на
 доверенный redirect URL из настроек приложения (по умолчанию
-`https://vk.ru/blank.html`). Вставлять можно что угодно из браузера:
+`https://oauth.vk.ru/blank.html`). Вставлять можно что угодно из браузера:
 
-* адрес целиком: `https://vk.ru/blank.html?code=XXXX&device_id=YYYY&state=ZZZZ`
+* адрес целиком: `https://oauth.vk.ru/blank.html?code=XXXX&device_id=YYYY&state=ZZZZ`
   (`device_id` обязателен для обмена кода — копируйте адрес полностью);
 * `payload=...` от VK ID SDK;
 * просто `code` (но без `device_id` его не обменять) или готовый
@@ -191,7 +191,7 @@ id старого фото, обход может дойти до него не 
 |---|---|
 | `VK_CLIENT_ID` | id приложения в сервисе авторизации VK ID |
 | `VK_CLIENT_SECRET` | сервисный ключ конфиденциального приложения (необязателен) |
-| `VK_REDIRECT_URI` | доверенный redirect URL из настроек VK ID, по умолчанию `https://vk.ru/blank.html` |
+| `VK_REDIRECT_URI` | доверенный redirect URL из настроек VK ID, по умолчанию `https://oauth.vk.ru/blank.html` |
 | `VK_TOKEN` | готовый токен для запуска без вопросов |
 | `VK_API_VERSION` | версия API, по умолчанию `5.199` |
 | `MOVE_DIR` | куда переносить скачанное, по умолчанию `F:\img`; пустое значение отключает вопрос |

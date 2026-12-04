@@ -35,7 +35,7 @@ CLIENT_ID: str = os.environ.get("VK_CLIENT_ID", "54941731")
 CLIENT_SECRET: str = os.environ.get("VK_CLIENT_SECRET", "")
 
 #: Должен символ в символ совпадать с «Доверенным redirect URL» в кабинете VK ID.
-REDIRECT_URI: str = os.environ.get("VK_REDIRECT_URI", "https://vk.ru/blank.html")
+REDIRECT_URI: str = os.environ.get("VK_REDIRECT_URI", "https://oauth.vk.ru/blank.html")
 #: Для fave.getPhotos нужен доступ к фотографиям.
 SCOPES: tuple[str, ...] = ("photos",)
 

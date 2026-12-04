@@ -178,7 +178,7 @@ def exchange_code(
     if not device_id:
         raise AuthError(
             "В ссылке нет device_id — скопируй адрес из адресной строки целиком "
-            "(он выглядит как https://vk.ru/blank.html?code=...&device_id=...&state=...)."
+            "(он выглядит как https://oauth.vk.ru/blank.html?code=...&device_id=...&state=...)."
         )
 
     form = {

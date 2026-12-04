@@ -62,7 +62,7 @@ class InterpretTests(unittest.TestCase):
 
     def test_vk_id_redirect(self) -> None:
         parsed = auth.interpret(
-            "https://vk.ru/blank.html?code=abc123&device_id=dev42&state=STATE123"
+            "https://oauth.vk.ru/blank.html?code=abc123&device_id=dev42&state=STATE123"
         )
         self.assertEqual(
             parsed, auth.UserInput("code", "abc123", "dev42", "STATE123")
@@ -71,7 +71,7 @@ class InterpretTests(unittest.TestCase):
     def test_vk_id_payload(self) -> None:
         payload = '{"code":"abc123","state":"STATE123","type":"code_v2","device_id":"dev42"}'
         parsed = auth.interpret(
-            "https://vk.ru/blank.html?payload=" + quote(payload, safe="")
+            "https://oauth.vk.ru/blank.html?payload=" + quote(payload, safe="")
         )
         self.assertEqual(
             parsed, auth.UserInput("code", "abc123", "dev42", "STATE123")
