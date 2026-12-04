@@ -13,6 +13,7 @@ data/
 vk_images/
 tg_media/
 vk_links/
+vk_archive/
 *.session
 *.session-journal
 *.part

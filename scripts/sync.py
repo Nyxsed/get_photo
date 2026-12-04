@@ -133,7 +133,7 @@ def fetch_saved_photos(
                         consecutive_known = 0
                         if not dry_run:
                             state.mark_incomplete()
-                        _download_one(
+                        download_photo(
                             downloader, state, stats, photo, photo_id,
                             dry_run=dry_run, defer_after=defer_after,
                         )
@@ -157,7 +157,7 @@ def fetch_saved_photos(
     return stats
 
 
-def _download_one(
+def download_photo(
     downloader: PhotoDownloader,
     state: StateStore,
     stats: SyncStats,
@@ -166,6 +166,11 @@ def _download_one(
     dry_run: bool,
     defer_after: int,
 ) -> None:
+    """Скачать один элемент ответа VK (``photo``) по общим правилам.
+
+    Выбирается лучший размер, файл пишется в журнал, неудачи учитываются так же,
+    как при обходе ``photos.get``.
+    """
     best = pick_best_size(photo.get("sizes"))
     if best is None:
         error = DownloadError(f"{photo_id}: нет доступных размеров", photo_fault=True)

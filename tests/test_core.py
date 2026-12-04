@@ -18,6 +18,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from scripts import auth, cli  # noqa: E402
 from scripts.api import VkApiError, VkClient  # noqa: E402
+from scripts.archive_import import ArchiveStats  # noqa: E402
 from scripts.downloader import DownloadError, PhotoDownloader, pick_best_size  # noqa: E402
 from scripts.link_import import import_links  # noqa: E402
 from scripts.state import StateError, StateStore  # noqa: E402
@@ -822,8 +823,8 @@ class LinkImportTests(unittest.TestCase):
         self.assertTrue(notes.exists())
 
 
-class LinksAlwaysTests(unittest.TestCase):
-    """JSON-выгрузки обрабатываются, даже если VK-этап завершился ошибкой."""
+class VkRunCase(unittest.TestCase):
+    """Общая подготовка запуска: временные папки, журнал и JSON-выгрузка."""
 
     def setUp(self) -> None:
         tmp = tempfile.TemporaryDirectory()
@@ -849,11 +850,16 @@ class LinksAlwaysTests(unittest.TestCase):
             "--images-dir", str(self.root / "images"),
             "--state-file", str(self.state_path),
             "--links-dir", str(self.links),
+            "--archive-dir", str(self.root / "archive"),
             *extra,
         ])
 
     def patch_photo_downloader(self):
         return mock.patch.object(cli, "PhotoDownloader", return_value=self.downloader)
+
+
+class LinksAlwaysTests(VkRunCase):
+    """JSON-выгрузки обрабатываются, даже если VK-этап завершился ошибкой."""
 
     def test_links_downloaded_when_api_fails(self) -> None:
         error = VkApiError(5, "invalid access_token")
@@ -872,6 +878,7 @@ class LinksAlwaysTests(unittest.TestCase):
             "--images-dir", str(self.root / "images"),
             "--state-file", str(self.state_path),
             "--links-dir", str(self.links),
+            "--no-archive",
         ])
         with self.patch_photo_downloader(), \
                 mock.patch.object(cli.auth, "get_token", side_effect=auth.AuthError("нет токена")):
@@ -900,6 +907,7 @@ class LinksAlwaysTests(unittest.TestCase):
                 "--images-dir", str(self.root / "images"),
                 "--state-file", str(self.state_path),
                 "--links-dir", str(self.links),
+                "--no-archive",
                 "--no-open",
             ])
 
@@ -912,9 +920,10 @@ class LinksAlwaysTests(unittest.TestCase):
         with self.patch_photo_downloader(), \
                 mock.patch.object(cli, "VkClient", return_value=object()), \
                 mock.patch.object(cli, "fetch_saved_photos", return_value=stats):
-            got_stats, links, directory, state = cli._run(self.args())
+            got_stats, archive, links, directory, state = cli._run(self.args())
 
         self.assertIs(got_stats, stats)
+        self.assertEqual(archive.files, 0)
         self.assertEqual(links.downloaded, 2)
         self.assertEqual(state.load(), {"1_2", "1_3"})
         self.assertFalse(self.json_path.exists())
@@ -930,6 +939,48 @@ class LinksAlwaysTests(unittest.TestCase):
 
         self.assertEqual(self.downloader.downloaded, [])
         self.assertTrue(self.json_path.exists())
+
+
+class ArchiveIntegrationTests(VkRunCase):
+    """HTML-архив лайков встроен в общий запуск по VK."""
+
+    def test_archive_processed_after_successful_api_run(self) -> None:
+        stats = SyncStats(downloaded=1)
+        archive = ArchiveStats(files=1, downloaded=2)
+        with self.patch_photo_downloader(), \
+                mock.patch.object(cli, "VkClient", return_value=object()), \
+                mock.patch.object(cli, "fetch_saved_photos", return_value=stats), \
+                mock.patch.object(cli, "import_archive", return_value=archive) as import_archive:
+            got_stats, got_archive, links, _, _ = cli._run(self.args())
+
+        self.assertIs(got_stats, stats)
+        self.assertIs(got_archive, archive)
+        self.assertEqual(links.downloaded, 2)
+        import_archive.assert_called_once()
+        self.assertEqual(import_archive.call_args.args[3], self.root / "archive")
+
+    def test_no_archive_skips_the_step(self) -> None:
+        stats = SyncStats()
+        with self.patch_photo_downloader(), \
+                mock.patch.object(cli, "VkClient", return_value=object()), \
+                mock.patch.object(cli, "fetch_saved_photos", return_value=stats), \
+                mock.patch.object(cli, "import_archive") as import_archive:
+            _, archive, _, _, _ = cli._run(self.args("--no-archive"))
+
+        self.assertEqual(archive.files, 0)
+        import_archive.assert_not_called()
+
+    def test_archive_failure_does_not_hide_api_error(self) -> None:
+        error = VkApiError(5, "invalid access_token")
+        with self.patch_photo_downloader(), \
+                mock.patch.object(cli, "VkClient", return_value=object()), \
+                mock.patch.object(cli, "fetch_saved_photos", side_effect=error), \
+                mock.patch.object(cli, "import_archive", side_effect=OSError("диск")):
+            with self.assertRaises(VkApiError):
+                cli._run(self.args())
+
+        # JSON-выгрузки всё равно обработаны.
+        self.assertEqual(self.downloader.downloaded, ["1_2", "1_3"])
 
 
 if __name__ == "__main__":

@@ -1,8 +1,9 @@
 # vk_get_photo
 
 Скачивание фотографий из альбома VK «Сохранённые фото» в локальную папку `vk_images/`,
-картинок из JSON-выгрузок PostScan (`vk_links/`) и фото и видео из «Избранного»
-Telegram (чат Saved Messages) в `tg_media/`.
+картинок из JSON-выгрузок PostScan (`vk_links/`), фото из HTML-архива лайков
+(`vk_archive/photo/`) и фото и видео из «Избранного» Telegram (чат Saved Messages)
+в `tg_media/`.
 
 ## Установка
 
@@ -22,6 +23,7 @@ python run.py --full-scan     # пройти весь список, не ост�
 python run.py --no-open       # не открывать папку после загрузки
 python run.py --retry-deferred  # снова попробовать отложенные фото
 python run.py --no-links      # не обрабатывать JSON-выгрузки из vk_links
+python run.py --no-archive    # не обрабатывать HTML-архив лайков
 python run.py -v              # подробный лог
 ```
 
@@ -95,6 +97,34 @@ JSON-выгрузки обрабатываются, **даже если VK-эт�
 или сети — картинки из `vk_links` всё равно скачаются, а сообщение об ошибке VK
 появится после. Исключение — Ctrl+C: он прерывает запуск сразу.
 
+### Дополнительно: HTML-архив лайков (`vk_archive/photo/`)
+
+Если в `vk_archive/photo/` лежат страницы `likes0.html`, `likes1.html`, …,
+запуск по VK дополнительно скачает фото из них. Файлы обходятся по возрастанию
+номера. В каждом файле по порядку читаются все `div class='item__main'` и из
+ссылки вида `https://vk.ru/photo-126980565_457333164` берётся id
+`-126980565_457333164`.
+
+Обход файла прекращается на первой ссылке, которая уже есть в
+`data/downloaded.json`: страницы идут от новых к старым. Следующий файл
+обрабатывается заново. Повторы внутри запуска и отложенные фото пропускаются.
+
+Адресов CDN в архиве нет, поэтому размеры запрашиваются у VK
+(`photos.getById`), а дальше фото скачивается по общим правилам: лучший размер,
+`*.part` → rename, журнал, повторы и отложенные. Нужен токен, как и для альбома;
+если токен получить не удалось, архив пропускается.
+
+* если папки `vk_archive/photo/` нет или в ней нет `likes*.html` — шаг
+  пропускается;
+* `--limit`, `--full-scan`, `--max-pages`, `--stop-after-known` к архиву не
+  относятся — он обрабатывается по своим правилам остановки;
+* `--archive-dir PATH` — другая папка с `likes*.html`, `--no-archive` — не
+  трогать архив;
+* `--dry-run` показывает план, не запрашивая размеры у VK и ничего не записывая.
+
+Файлы кладутся в `vk_images/`, ошибки делают итоговый код возврата ненулевым.
+Архив обрабатывается и после сбоя VK-этапа, если токен всё же был получен.
+
 > Вход VK ID (`VK_AUTH_FLOW=vkid`) выдаёт `vk2`-токен, с которым `photos.get`
 > отвечает `error 5: invalid access_token (4)`.
 
@@ -117,8 +147,9 @@ python run.py --source telegram --dry-run  # только план
 
 Остальные опции (`--limit`, `--full-scan`, `--retry-deferred`, `--no-open`,
 `--images-dir`, `--state-file`, `-v`) работают так же. `--max-pages`,
-`--page-size`, `--token`, `--links-dir` и `--no-links` относятся только к VK,
-JSON-выгрузки при `--source telegram` не обрабатываются.
+`--page-size`, `--token`, `--links-dir`, `--no-links`, `--archive-dir` и
+`--no-archive` относятся только к VK; JSON-выгрузки и HTML-архив лайков при
+`--source telegram` не обрабатываются.
 
 Bot API чужие чаты не читает, поэтому вход идёт как пользователь (MTProto,
 Telethon). Один раз нужно:
@@ -163,9 +194,11 @@ vk_get_photo/
 │   └── downloaded.json.failed  # счётчики неудач (появляется после сбоев)
 ├── vk_images/               # фотографии VK
 ├── vk_links/                # JSON-выгрузки PostScan со ссылками (обрабатываются и удаляются)
+├── vk_archive/photo/        # HTML-архив лайков: likes0.html, likes1.html, …
 ├── tg_media/                # фото и видео Telegram
 ├── tests/
 │   ├── test_core.py         # проверки без сети: выбор размера, журнал, скачивание
+│   ├── test_archive.py      # разбор likes*.html и импорт архива лайков
 │   └── test_telegram.py     # то же для Telegram, без входа в аккаунт
 └── scripts/
     ├── __init__.py
@@ -178,6 +211,7 @@ vk_get_photo/
     ├── downloader.py        # выбор размера и загрузка файла (.part → rename)
     ├── sync.py              # сценарий обхода photos.get (сохранённые фото)
     ├── link_import.py       # картинки из JSON-выгрузок PostScan по urlBig
+    ├── archive_import.py    # фото из HTML-архива лайков (vk_archive/photo)
     ├── tg_client.py         # Telethon: вход, перебор «Избранного», выбор фото/видео
     ├── tg_sync.py           # загрузка в .part → rename и обход для Telegram
     └── cli.py               # аргументы командной строки и логирование
