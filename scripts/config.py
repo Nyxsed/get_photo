@@ -1,10 +1,11 @@
 """Настройки проекта.
 
 Здесь и только здесь собраны константы и пути. Секреты читаются из переменных
-окружения, чтобы их было удобно держать вне репозитория:
+окружения или файла ``config/.env`` (папка ``config/`` не в git).
+Переменные окружения важнее ``.env``.
 
 * ``VK_CLIENT_ID``     — id приложения VK;
-* ``VK_AUTH_FLOW``     — ``legacy`` (vk1, VK API) или ``vkid`` (vk2, только вход);
+* ``VK_AUTH_FLOW``     — ``vkid`` (vk2, только вход) или ``legacy`` (vk1, VK API);
 * ``VK_CLIENT_SECRET`` — client_secret / service_token (необязателен);
 * ``VK_REDIRECT_URI``  — redirect URI из настроек приложения;
 * ``VK_TOKEN``         — готовый access_token: позволяет запускать без вопросов в консоли;
@@ -22,6 +23,26 @@ from pathlib import Path
 # config.py лежит в scripts/, значит корень проекта — на уровень выше.
 PROJECT_ROOT: Path = Path(__file__).resolve().parents[1]
 
+
+def load_env_file(path: Path) -> None:
+    """Прочитать ``KEY=VALUE`` из файла; уже заданные переменные не меняются."""
+    try:
+        # utf-8-sig: Блокнот и PowerShell 5 пишут файл с BOM.
+        text = path.read_text(encoding="utf-8-sig")
+    except FileNotFoundError:
+        return
+    for line in text.splitlines():
+        key, sep, value = line.strip().partition("=")
+        if not sep or key.startswith("#"):
+            continue
+        value = value.strip()
+        if len(value) >= 2 and value[0] == value[-1] and value[0] in "\"'":
+            value = value[1:-1]
+        os.environ.setdefault(key.strip(), value)
+
+
+load_env_file(PROJECT_ROOT / "config" / ".env")
+
 DATA_DIR: Path = PROJECT_ROOT / "data"
 IMAGES_DIR: Path = PROJECT_ROOT / "vk_images"
 STATE_FILE: Path = DATA_DIR / "downloaded.json"
@@ -30,13 +51,12 @@ STATE_FILE: Path = DATA_DIR / "downloaded.json"
 MOVE_DIR: str = os.environ.get("MOVE_DIR", r"F:\img")
 
 # --- VK OAuth ---------------------------------------------------------------
-#: ``legacy`` — Implicit Flow (vk1-токен, работает с методами VK API);
-#: ``vkid``   — VK ID PKCE (vk2-токен, только вход: fave.getPhotos не работает).
-AUTH_FLOW: str = os.environ.get("VK_AUTH_FLOW", "legacy").strip().lower()
+#: ``vkid``   — VK ID PKCE (vk2-токен, только вход: fave.getPhotos не работает);
+#: ``legacy`` — Implicit Flow (vk1-токен); новое приложение его не поддерживает.
+AUTH_FLOW: str = os.environ.get("VK_AUTH_FLOW", "vkid").strip().lower()
 
-#: Для legacy по умолчанию старый Standalone-апп, который ещё выдаёт vk1-токены.
-#: VK ID-приложение (54941731) сюда не подходит — его токены не умеют VK API.
-CLIENT_ID: str = os.environ.get("VK_CLIENT_ID", "7867126")
+#: Приложение VK ID. В legacy-режиме оно отвечает «Security Error».
+CLIENT_ID: str = os.environ.get("VK_CLIENT_ID") or "54941731"
 #: client_secret для обмена code в legacy-режиме / service_token для VK ID.
 CLIENT_SECRET: str = os.environ.get("VK_CLIENT_SECRET", "")
 

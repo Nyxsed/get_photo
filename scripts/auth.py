@@ -101,7 +101,8 @@ def build_authorize_url(code_challenge: str = "", state: str = "") -> str:
         params = {
             "response_type": "code",
             "client_id": config.CLIENT_ID,
-            "scope": " ".join(config.SCOPES),
+            # offline — право только старого OAuth, в VK ID его нет.
+            "scope": " ".join(s for s in config.SCOPES if s != "offline"),
             "redirect_uri": config.REDIRECT_URI,
             "state": state,
             "code_challenge": code_challenge,
