@@ -105,19 +105,44 @@ class ImportTests(TempArchiveCase):
         stats = import_archive(downloader, self.state, client, self.archive, **kwargs)
         return stats, downloader, client
 
-    def test_downloads_until_known_in_each_file(self) -> None:
+    def test_known_link_stops_the_whole_archive(self) -> None:
         self.state.save({"-1_3"})
         self.write("likes0.html", "-1_1", "-1_2", "-1_3", "-1_4")
         self.write("likes1.html", "-1_5", "-1_6")
 
         stats, downloader, client = self.run_import()
 
-        # likes0 остановился на известной ссылке, likes1 обойдён целиком.
-        self.assertEqual([pid for pid, _ in downloader.downloaded], ["-1_1", "-1_2", "-1_5", "-1_6"])
-        self.assertEqual(client.calls, ["-1_1", "-1_2", "-1_5", "-1_6"])
+        # Известная ссылка в likes0 остановила обход: likes1 уже не читается.
+        self.assertEqual([pid for pid, _ in downloader.downloaded], ["-1_1", "-1_2"])
+        self.assertEqual(client.calls, ["-1_1", "-1_2"])
+        self.assertEqual(stats.files, 1)
+        self.assertEqual((stats.downloaded, stats.skipped, stats.failed), (2, 1, 0))
+        self.assertEqual(self.state.load(), {"-1_1", "-1_2", "-1_3"})
+
+    def test_known_link_in_later_file_stops_there(self) -> None:
+        self.state.save({"-1_5"})
+        self.write("likes0.html", "-1_1", "-1_2")
+        self.write("likes1.html", "-1_3", "-1_4", "-1_5", "-1_6")
+        self.write("likes2.html", "-1_7")
+
+        stats, downloader, _ = self.run_import()
+
+        self.assertEqual([pid for pid, _ in downloader.downloaded],
+                         ["-1_1", "-1_2", "-1_3", "-1_4"])
         self.assertEqual(stats.files, 2)
-        self.assertEqual((stats.downloaded, stats.skipped, stats.failed), (4, 1, 0))
-        self.assertEqual(self.state.load(), {"-1_1", "-1_2", "-1_3", "-1_5", "-1_6"})
+        self.assertEqual((stats.downloaded, stats.skipped), (4, 1))
+        self.assertEqual(self.state.load(), {"-1_1", "-1_2", "-1_3", "-1_4", "-1_5"})
+
+    def test_known_first_link_downloads_nothing(self) -> None:
+        self.state.save({"-1_1"})
+        self.write("likes0.html", "-1_1", "-1_2")
+        self.write("likes1.html", "-1_3")
+
+        stats, downloader, client = self.run_import()
+
+        self.assertEqual(downloader.downloaded, [])
+        self.assertEqual(client.calls, [])
+        self.assertEqual((stats.files, stats.downloaded, stats.skipped), (1, 0, 1))
 
     def test_repeated_link_is_downloaded_once(self) -> None:
         self.write("likes0.html", "-1_1", "-1_1")
