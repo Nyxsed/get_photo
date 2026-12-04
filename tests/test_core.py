@@ -455,11 +455,19 @@ class SecretTests(unittest.TestCase):
         self.assert_clean(caught.exception)
 
     def test_authorize_url_uses_pkce(self) -> None:
-        url = auth.build_authorize_url("challenge", "STATE123")
+        with mock.patch.object(auth.config, "AUTH_FLOW", "vkid"):
+            url = auth.build_authorize_url("challenge", "STATE123")
         self.assertIn("response_type=code", url)
         self.assertIn("code_challenge=challenge", url)
         self.assertIn("code_challenge_method=S256", url)
         self.assertIn(f"client_id={auth.config.CLIENT_ID}", url)
+
+    def test_legacy_authorize_url_requests_token(self) -> None:
+        with mock.patch.object(auth.config, "AUTH_FLOW", "legacy"):
+            with mock.patch.object(auth.config, "CLIENT_SECRET", ""):
+                url = auth.build_authorize_url()
+        self.assertIn("response_type=token", url)
+        self.assertIn("oauth.vk.ru/authorize", url)
 
     def test_no_console_input(self) -> None:
         def closed(_: str) -> str:

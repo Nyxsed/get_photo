@@ -3,9 +3,10 @@
 Здесь и только здесь собраны константы и пути. Секреты читаются из переменных
 окружения, чтобы их было удобно держать вне репозитория:
 
-* ``VK_CLIENT_ID``     — id приложения в сервисе авторизации VK ID;
-* ``VK_CLIENT_SECRET`` — сервисный ключ конфиденциального приложения (необязателен);
-* ``VK_REDIRECT_URI``  — доверенный redirect URL из настроек приложения;
+* ``VK_CLIENT_ID``     — id приложения VK;
+* ``VK_AUTH_FLOW``     — ``legacy`` (vk1, VK API) или ``vkid`` (vk2, только вход);
+* ``VK_CLIENT_SECRET`` — client_secret / service_token (необязателен);
+* ``VK_REDIRECT_URI``  — redirect URI из настроек приложения;
 * ``VK_TOKEN``         — готовый access_token: позволяет запускать без вопросов в консоли;
 * ``VK_API_VERSION``   — версия API;
 * ``MOVE_DIR``         — куда переносить скачанное после просмотра;
@@ -28,19 +29,26 @@ STATE_FILE: Path = DATA_DIR / "downloaded.json"
 #: Куда предлагать перенос скачанного. Пустая переменная ``MOVE_DIR`` отключает вопрос.
 MOVE_DIR: str = os.environ.get("MOVE_DIR", r"F:\img")
 
-# --- VK ID OAuth ------------------------------------------------------------
-#: Приложение создано в сервисе авторизации VK ID (id.vk.ru).
-CLIENT_ID: str = os.environ.get("VK_CLIENT_ID", "54941731")
-#: Сервисный ключ — нужен только конфиденциальным приложениям при обмене code.
+# --- VK OAuth ---------------------------------------------------------------
+#: ``legacy`` — Implicit Flow (vk1-токен, работает с методами VK API);
+#: ``vkid``   — VK ID PKCE (vk2-токен, только вход: fave.getPhotos не работает).
+AUTH_FLOW: str = os.environ.get("VK_AUTH_FLOW", "legacy").strip().lower()
+
+#: Для legacy по умолчанию старый Standalone-апп, который ещё выдаёт vk1-токены.
+#: VK ID-приложение (54941731) сюда не подходит — его токены не умеют VK API.
+CLIENT_ID: str = os.environ.get("VK_CLIENT_ID", "7867126")
+#: client_secret для обмена code в legacy-режиме / service_token для VK ID.
 CLIENT_SECRET: str = os.environ.get("VK_CLIENT_SECRET", "")
 
-#: Должен символ в символ совпадать с «Доверенным redirect URL» в кабинете VK ID.
+#: Должен совпадать с redirect URI, разрешённым для приложения.
 REDIRECT_URI: str = os.environ.get("VK_REDIRECT_URI", "https://oauth.vk.ru/blank.html")
 #: Для fave.getPhotos нужен доступ к фотографиям.
-SCOPES: tuple[str, ...] = ("photos",)
+SCOPES: tuple[str, ...] = ("photos", "offline")
 
-AUTHORIZE_URL: str = "https://id.vk.ru/authorize"
-TOKEN_URL: str = "https://id.vk.ru/oauth2/auth"
+AUTHORIZE_URL: str = "https://oauth.vk.ru/authorize"
+TOKEN_URL: str = "https://oauth.vk.ru/access_token"
+VKID_AUTHORIZE_URL: str = "https://id.vk.ru/authorize"
+VKID_TOKEN_URL: str = "https://id.vk.ru/oauth2/auth"
 
 # --- VK API -----------------------------------------------------------------
 API_VERSION: str = os.environ.get("VK_API_VERSION", "5.199")
