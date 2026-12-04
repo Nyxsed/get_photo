@@ -12,12 +12,16 @@
 Сами страницы не содержат адресов CDN, поэтому размеры фото запрашиваются у
 VK API (``photos.getById``), а дальше работает обычная загрузка по общим
 правилам: лучший размер, ``*.part`` → rename, журнал, повторы и отложенные.
+
+После успешной обработки архив удаляется целиком; при ошибках остаётся для
+повтора, как JSON-выгрузки PostScan.
 """
 
 from __future__ import annotations
 
 import logging
 import re
+import shutil
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -117,6 +121,24 @@ def _fetch_photo(client: VkClient, photo_id: str) -> dict | None:
     return items[0] if items else None
 
 
+def _remove_archive(directory: Path, stats: ArchiveStats) -> None:
+    """Удалить папку архива целиком; пустую ``vk_archive`` рядом — тоже."""
+    try:
+        shutil.rmtree(directory)
+        # По умолчанию архив — vk_archive/photo: убираем и опустевший vk_archive.
+        if directory.parent.name == "vk_archive":
+            try:
+                directory.parent.rmdir()
+            except OSError:
+                pass
+    except OSError as exc:
+        stats.failed += 1
+        stats.failures.append(f"{directory}: не удалось удалить архив: {exc}")
+        log.error("Не удалось удалить архив %s: %s", directory, exc)
+    else:
+        log.info("Архив лайков обработан и удалён: %s", directory)
+
+
 def _download_one(
     client: VkClient,
     downloader: PhotoDownloader,
@@ -169,8 +191,12 @@ def import_archive(
     всего архива (страницы идут от новых к старым). Повторы внутри запуска и
     отложенные фото пропускаются.
 
+    После успешной обработки (все фото скачаны или уже были в журнале, ошибок
+    нет) папка архива удаляется целиком. Если что-то не скачалось, она
+    остаётся: следующий запуск повторит неудачное (скачанное пропустит журнал).
+
     :param archive_dir: папка с ``likes*.html``; если её нет — шаг пропускается.
-    :param dry_run: только показать план; API не запрашивается.
+    :param dry_run: только показать план; API не запрашивается, архив не удаляется.
     :param retry_deferred: снова пробовать отложенные.
     """
     stats = stats or ArchiveStats()
@@ -187,6 +213,7 @@ def import_archive(
     failures = state.load_failures()
     attempted: set[str] = set()
     stopped = False
+    completed = False
     try:
         for path in files:
             stats.files += 1
@@ -224,8 +251,14 @@ def import_archive(
 
             if stopped:
                 break
+        completed = True
     finally:
         if not dry_run:
             state.save()
             state.save_failures()
+            if completed and stats.failed == 0:
+                _remove_archive(directory, stats)
+            elif completed:
+                log.warning("В архиве лайков есть ошибки — папка оставлена, "
+                            "повтор при следующем запуске: %s", directory)
     return stats

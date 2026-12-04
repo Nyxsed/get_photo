@@ -239,6 +239,49 @@ class ImportTests(TempArchiveCase):
         self.assertEqual(stats.downloaded, 1)
         self.assertEqual(downloader.downloaded[0][0], "-1_1")
 
+    def test_successful_processing_removes_archive(self) -> None:
+        self.write("likes0.html", "-1_1")
+
+        self.run_import()
+
+        self.assertFalse(self.archive.exists())
+
+    def test_stop_at_known_also_removes_archive(self) -> None:
+        self.state.save({"-1_1"})
+        self.write("likes0.html", "-1_1", "-1_2")
+
+        stats, _, _ = self.run_import()
+
+        self.assertEqual((stats.downloaded, stats.skipped), (0, 1))
+        self.assertFalse(self.archive.exists())
+
+    def test_default_layout_removes_empty_vk_archive(self) -> None:
+        parent = self.root / "vk_archive"
+        directory = parent / "photo"
+        directory.mkdir(parents=True)
+        (directory / "likes0.html").write_bytes(_html("-1_1").encode("cp1251"))
+
+        stats = import_archive(FakeDownloader(), self.state, FakeClient(), directory)
+
+        self.assertEqual(stats.failed, 0)
+        self.assertFalse(parent.exists())
+
+    def test_failures_keep_archive_for_retry(self) -> None:
+        self.write("likes0.html", "-1_1")
+        client = FakeClient(missing={"-1_1"})
+
+        stats, _, _ = self.run_import(client)
+
+        self.assertEqual(stats.failed, 1)
+        self.assertTrue(self.archive.exists())
+
+    def test_dry_run_keeps_archive(self) -> None:
+        self.write("likes0.html", "-1_1")
+
+        self.run_import(dry_run=True)
+
+        self.assertTrue(self.archive.exists())
+
 
 if __name__ == "__main__":
     unittest.main()

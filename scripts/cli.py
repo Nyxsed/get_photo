@@ -48,8 +48,9 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--no-links", action="store_true",
                         help="не обрабатывать JSON-выгрузки из папки ссылок (только vk)")
     parser.add_argument("--archive-dir", type=Path, default=config.VK_ARCHIVE_PHOTO_DIR,
-                        help="папка с HTML-архивом лайков (likes*.html); если её нет, шаг "
-                             f"пропускается (только vk; {config.VK_ARCHIVE_PHOTO_DIR})")
+                        help="папка с HTML-архивом лайков (likes*.html); после успешной "
+                             "обработки удаляется, отсутствие — шаг пропускается "
+                             f"(только vk; {config.VK_ARCHIVE_PHOTO_DIR})")
     parser.add_argument("--no-archive", action="store_true",
                         help="не обрабатывать HTML-архив лайков (только vk)")
     parser.add_argument("--state-file", type=Path, default=None,
