@@ -13,6 +13,7 @@ import requests
 from . import __version__, auth, config
 from .api import VkApiError, VkClient, redact
 from .downloader import PhotoDownloader
+from .link_import import LinkStats, import_links
 from .mover import move_files
 from .state import StateError, StateStore
 from .tg_client import TelegramError, TelegramSession
@@ -32,13 +33,19 @@ def _page_size(raw: str) -> int:
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="vk_get_photo",
-        description="Скачивает сохранённые фото VK или фото и видео из «Избранного» Telegram.",
+        description="Скачивает сохранённые фото VK (и картинки из JSON-выгрузок PostScan) "
+                    "или фото и видео из «Избранного» Telegram.",
         formatter_class=argparse.ArgumentDefaultsHelpFormatter,
     )
     parser.add_argument("--source", choices=("vk", "telegram"), default="vk",
                         help="откуда качать; telegram — чат «Избранное» (Saved Messages), фото и видео")
     parser.add_argument("--images-dir", type=Path, default=None,
                         help=f"куда складывать файлы (vk: {config.IMAGES_DIR}, telegram: {config.TG_MEDIA_DIR})")
+    parser.add_argument("--links-dir", type=Path, default=config.VK_LINKS_DIR,
+                        help="папка с JSON-выгрузками PostScan: их картинки качаются дополнительно "
+                             f"по urlBig, обработанные JSON удаляются (только vk; {config.VK_LINKS_DIR})")
+    parser.add_argument("--no-links", action="store_true",
+                        help="не обрабатывать JSON-выгрузки из папки ссылок (только vk)")
     parser.add_argument("--state-file", type=Path, default=None,
                         help=f"журнал уже скачанного — источник правды; удали его, чтобы перекачать всё "
                              f"(vk: {config.STATE_FILE}, telegram: {config.TG_STATE_FILE})")
@@ -111,13 +118,31 @@ def _offer_move(directory: Path) -> bool:
     return failed == 0
 
 
-def _run(args: argparse.Namespace) -> tuple[SyncStats, Path, StateStore]:
-    """Выполнить обход выбранного источника: статистика, папка и журнал."""
+def _import_links(args: argparse.Namespace, downloader: PhotoDownloader,
+                  state: StateStore) -> LinkStats:
+    """Обработать JSON-выгрузки (если не отключены) и записать итог в лог."""
+    if args.no_links:
+        return LinkStats()
+    log.info("Папка JSON-выгрузок: %s", args.links_dir)
+    links = import_links(downloader, state, args.links_dir, dry_run=args.dry_run)
+    if links.files:
+        log.info("JSON-выгрузки: %s", links.summary())
+    return links
+
+
+def _run(args: argparse.Namespace) -> tuple[SyncStats, LinkStats, Path, StateStore]:
+    """Выполнить обход выбранного источника: статистика, папка и журнал.
+
+    Сбой VK-этапа (токен, API, сеть) не мешает JSON-выгрузкам: они
+    обрабатываются в любом случае, а исключение уходит наверх уже после них.
+    Ctrl+C прерывает всё сразу.
+    """
     telegram = args.source == "telegram"
     images_dir = args.images_dir or (config.TG_MEDIA_DIR if telegram else config.IMAGES_DIR)
     state_file = args.state_file or (config.TG_STATE_FILE if telegram else config.STATE_FILE)
     state = StateStore(state_file)
     stop_after_known = 0 if args.full_scan else args.stop_after_known
+    links = LinkStats()
 
     log.info("Журнал: %s (%s записей)", state.path, len(state))
     log.info("Папка: %s", images_dir)
@@ -130,22 +155,43 @@ def _run(args: argparse.Namespace) -> tuple[SyncStats, Path, StateStore]:
                 limit=args.limit, stop_after_known=stop_after_known,
                 dry_run=args.dry_run, retry_deferred=args.retry_deferred,
             )
-        return stats, downloader.directory, state
+        return stats, links, downloader.directory, state
 
-    token = args.token or auth.get_token()
     downloader = PhotoDownloader(images_dir)
-    stats = fetch_saved_photos(
-        client=VkClient(token),
-        downloader=downloader,
-        state=state,
-        page_size=args.page_size,
-        max_pages=args.max_pages,
-        limit=args.limit,
-        stop_after_known=stop_after_known,
-        dry_run=args.dry_run,
-        retry_deferred=args.retry_deferred,
-    )
-    return stats, downloader.directory, state
+    stats = SyncStats()
+    failure: BaseException | None = None
+    try:
+        token = args.token or auth.get_token()
+        stats = fetch_saved_photos(
+            client=VkClient(token),
+            downloader=downloader,
+            state=state,
+            page_size=args.page_size,
+            max_pages=args.max_pages,
+            limit=args.limit,
+            stop_after_known=stop_after_known,
+            dry_run=args.dry_run,
+            retry_deferred=args.retry_deferred,
+        )
+    except KeyboardInterrupt:
+        raise
+    except Exception as exc:  # JSON надо обработать, даже если VK упал
+        failure = exc
+
+    if failure is not None:
+        log.warning("VK-этап завершился ошибкой — всё равно обрабатываю JSON-выгрузки.")
+    try:
+        links = _import_links(args, downloader, state)
+    except KeyboardInterrupt:
+        raise
+    except Exception as exc:  # не затираем исходную ошибку VK
+        if failure is None:
+            raise
+        log.error("JSON-выгрузки обработать не удалось: %s", exc)
+
+    if failure is not None:
+        raise failure
+    return stats, links, downloader.directory, state
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -157,7 +203,7 @@ def main(argv: list[str] | None = None) -> int:
         return 2
 
     try:
-        stats, directory, state = _run(args)
+        stats, links, directory, state = _run(args)
     except KeyboardInterrupt:
         log.error("Прервано пользователем.")
         return 130
@@ -188,12 +234,15 @@ def main(argv: list[str] | None = None) -> int:
         log.warning("Первые ошибки:")
         for message in stats.failures[:10]:
             log.warning("  - %s", message)
+    if links.kept:
+        log.warning("JSON-выгрузки с ошибками оставлены в %s — повтор при следующем запуске.",
+                    args.links_dir)
     # При --dry-run счётчик downloaded растёт, хотя файлы не скачиваются.
-    if stats.downloaded and not args.dry_run and not args.no_open:
+    if (stats.downloaded or links.downloaded) and not args.dry_run and not args.no_open:
         _open_folder(directory)
         if not _offer_move(directory):
             return 1
-    return 0 if stats.failed == 0 else 1
+    return 0 if stats.failed == 0 and links.failed == 0 else 1
 
 
 if __name__ == "__main__":  # pragma: no cover

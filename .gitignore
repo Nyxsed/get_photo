@@ -12,6 +12,7 @@ token.json
 data/
 vk_images/
 tg_media/
+vk_links/
 *.session
 *.session-journal
 *.part

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import argparse
 import io
 import json
 import sys
@@ -15,11 +16,12 @@ import requests
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from scripts import auth  # noqa: E402
+from scripts import auth, cli  # noqa: E402
 from scripts.api import VkApiError, VkClient  # noqa: E402
 from scripts.downloader import DownloadError, PhotoDownloader, pick_best_size  # noqa: E402
+from scripts.link_import import import_links  # noqa: E402
 from scripts.state import StateError, StateStore  # noqa: E402
-from scripts.sync import fetch_saved_photos  # noqa: E402
+from scripts.sync import SyncStats, fetch_saved_photos  # noqa: E402
 
 
 class PickBestSizeTests(unittest.TestCase):
@@ -675,6 +677,259 @@ class DownloaderEdgeTests(unittest.TestCase):
                 with self.assertRaises(DownloadError):
                     PhotoDownloader(Path(tmp), session=session).download("1_1", "u")
             self.assertEqual(list(Path(tmp).iterdir()), [])
+
+
+class LinkImportTests(unittest.TestCase):
+    """Картинки из JSON-выгрузок PostScan в vk_links/."""
+
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.links = self.root / "vk_links"
+        self.links.mkdir()
+        self.state = StateStore(self.root / "state.json")
+
+    def write(self, name: str, photos: list[dict], **extra) -> Path:
+        path = self.links / name
+        path.write_text(
+            json.dumps({"app": "PostScan", "photos": photos, **extra}), encoding="utf-8"
+        )
+        return path
+
+    def import_links(self, downloader=None, **kwargs):
+        return import_links(
+            downloader or FakeDownloader(), self.state, self.links, **kwargs
+        )
+
+    def test_downloads_urlbig_and_removes_processed_json(self) -> None:
+        path = self.write("postscan_1.json", [
+            {"ownerId": -1, "contentId": 10, "urlBig": "https://cdn/10.jpg"},
+            {"ownerId": -1, "contentId": 11, "urlBig": "https://cdn/11.jpg"},
+        ])
+        downloader = FakeDownloader()
+
+        stats = self.import_links(downloader)
+
+        self.assertEqual(downloader.downloaded, ["-1_10", "-1_11"])
+        self.assertEqual((stats.files, stats.downloaded, stats.failed), (1, 2, 0))
+        self.assertEqual((stats.removed, stats.kept), (1, 0))
+        self.assertFalse(path.exists())
+        self.assertEqual(StateStore(self.state.path).load(), {"-1_10", "-1_11"})
+
+    def test_known_photo_is_skipped_but_json_is_removed(self) -> None:
+        self.state.save({"-1_10"})
+        path = self.write("a.json", [
+            {"ownerId": -1, "contentId": 10, "urlBig": "https://cdn/10.jpg"},
+        ])
+        downloader = FakeDownloader()
+
+        stats = self.import_links(downloader)
+
+        self.assertEqual(downloader.downloaded, [])
+        self.assertEqual((stats.skipped, stats.removed), (1, 1))
+        self.assertFalse(path.exists())
+
+    def test_failed_download_keeps_json(self) -> None:
+        path = self.write("a.json", [
+            {"ownerId": 1, "contentId": 2, "urlBig": "https://cdn/2.jpg"},
+        ])
+
+        stats = self.import_links(FlakyDownloader(bad="1_2"))
+
+        self.assertTrue(path.exists())
+        self.assertEqual((stats.failed, stats.removed, stats.kept), (1, 0, 1))
+        self.assertEqual(len(stats.failures), 1)
+        self.assertEqual(self.state.load(), set())
+
+    def test_broken_json_is_kept(self) -> None:
+        path = self.links / "broken.json"
+        path.write_text("{not json", encoding="utf-8")
+
+        stats = self.import_links()
+
+        self.assertTrue(path.exists())
+        self.assertEqual((stats.failed, stats.kept), (1, 1))
+
+    def test_unexpected_format_is_not_deleted(self) -> None:
+        path = self.links / "other.json"
+        path.write_text('{"smth": 1}', encoding="utf-8")
+
+        stats = self.import_links()
+
+        self.assertTrue(path.exists())
+        self.assertEqual((stats.failed, stats.kept), (1, 1))
+
+    def test_dry_run_deletes_and_writes_nothing(self) -> None:
+        path = self.write("a.json", [
+            {"ownerId": 1, "contentId": 2, "urlBig": "https://cdn/2.jpg"},
+        ])
+        downloader = FakeDownloader()
+
+        stats = self.import_links(downloader, dry_run=True)
+
+        self.assertEqual(downloader.downloaded, [])
+        self.assertEqual(stats.downloaded, 1)
+        self.assertTrue(path.exists())
+        self.assertFalse(self.state.path.exists())
+
+    def test_entries_without_urlbig_are_skipped(self) -> None:
+        path = self.write("a.json", [
+            {"ownerId": 1, "contentId": 3, "title": "видео"},
+            {"ownerId": 1, "contentId": 4, "urlBig": "ftp://cdn/4.jpg"},
+        ])
+
+        stats = self.import_links()
+
+        self.assertEqual((stats.skipped, stats.removed), (2, 1))
+        self.assertFalse(path.exists())
+
+    def test_missing_ids_fall_back_to_url_hash(self) -> None:
+        path = self.write("a.json", [
+            {"urlBig": "https://cdn/4.jpg?sign=1"},
+            {"urlBig": "https://cdn/4.jpg?sign=2"},
+        ])
+        downloader = FakeDownloader()
+
+        stats = self.import_links(downloader)
+
+        self.assertEqual(len(downloader.downloaded), 1)
+        self.assertTrue(downloader.downloaded[0].startswith("postscan_"))
+        self.assertEqual((stats.downloaded, stats.skipped), (1, 1))
+        self.assertFalse(path.exists())
+
+    def test_plain_list_format(self) -> None:
+        path = self.links / "list.json"
+        path.write_text(
+            json.dumps([{"ownerId": 1, "contentId": 5, "urlBig": "https://cdn/5.jpg"}]),
+            encoding="utf-8",
+        )
+        downloader = FakeDownloader()
+
+        stats = self.import_links(downloader)
+
+        self.assertEqual(downloader.downloaded, ["1_5"])
+        self.assertFalse(path.exists())
+        self.assertEqual(stats.files, 1)
+
+    def test_other_files_are_ignored(self) -> None:
+        notes = self.links / "notes.txt"
+        notes.write_text("не трогать", encoding="utf-8")
+
+        stats = self.import_links()
+
+        self.assertEqual(stats.files, 0)
+        self.assertTrue(notes.exists())
+
+
+class LinksAlwaysTests(unittest.TestCase):
+    """JSON-выгрузки обрабатываются, даже если VK-этап завершился ошибкой."""
+
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.links = self.root / "links"
+        self.links.mkdir()
+        self.state_path = self.root / "state.json"
+        self.json_path = self.links / "postscan.json"
+        self.json_path.write_text(
+            json.dumps({"photos": [
+                {"ownerId": 1, "contentId": 2, "urlBig": "https://cdn/2.jpg"},
+                {"ownerId": 1, "contentId": 3, "urlBig": "https://cdn/3.jpg"},
+            ]}),
+            encoding="utf-8",
+        )
+        self.downloader = FakeDownloader()
+        self.downloader.directory = self.root / "images"
+
+    def args(self, *extra: str) -> argparse.Namespace:
+        return cli.build_parser().parse_args([
+            "--token", "t",
+            "--images-dir", str(self.root / "images"),
+            "--state-file", str(self.state_path),
+            "--links-dir", str(self.links),
+            *extra,
+        ])
+
+    def patch_photo_downloader(self):
+        return mock.patch.object(cli, "PhotoDownloader", return_value=self.downloader)
+
+    def test_links_downloaded_when_api_fails(self) -> None:
+        error = VkApiError(5, "invalid access_token")
+        with self.patch_photo_downloader(), \
+                mock.patch.object(cli, "VkClient", return_value=object()), \
+                mock.patch.object(cli, "fetch_saved_photos", side_effect=error):
+            with self.assertRaises(VkApiError):
+                cli._run(self.args())
+
+        self.assertEqual(self.downloader.downloaded, ["1_2", "1_3"])
+        self.assertFalse(self.json_path.exists())
+        self.assertEqual(StateStore(self.state_path).load(), {"1_2", "1_3"})
+
+    def test_links_downloaded_when_token_is_unavailable(self) -> None:
+        args = cli.build_parser().parse_args([
+            "--images-dir", str(self.root / "images"),
+            "--state-file", str(self.state_path),
+            "--links-dir", str(self.links),
+        ])
+        with self.patch_photo_downloader(), \
+                mock.patch.object(cli.auth, "get_token", side_effect=auth.AuthError("нет токена")):
+            with self.assertRaises(auth.AuthError):
+                cli._run(args)
+
+        self.assertEqual(self.downloader.downloaded, ["1_2", "1_3"])
+        self.assertFalse(self.json_path.exists())
+
+    def test_links_error_does_not_hide_api_error(self) -> None:
+        error = VkApiError(5, "invalid access_token")
+        with self.patch_photo_downloader(), \
+                mock.patch.object(cli, "VkClient", return_value=object()), \
+                mock.patch.object(cli, "fetch_saved_photos", side_effect=error), \
+                mock.patch.object(cli, "import_links", side_effect=OSError("диск")):
+            with self.assertRaises(VkApiError):
+                cli._run(self.args())
+
+    def test_main_reports_api_error_but_keeps_downloads(self) -> None:
+        error = VkApiError(5, "invalid access_token")
+        with self.patch_photo_downloader(), \
+                mock.patch.object(cli, "VkClient", return_value=object()), \
+                mock.patch.object(cli, "fetch_saved_photos", side_effect=error):
+            code = cli.main([
+                "--token", "t",
+                "--images-dir", str(self.root / "images"),
+                "--state-file", str(self.state_path),
+                "--links-dir", str(self.links),
+                "--no-open",
+            ])
+
+        self.assertEqual(code, 1)
+        self.assertEqual(self.downloader.downloaded, ["1_2", "1_3"])
+        self.assertFalse(self.json_path.exists())
+
+    def test_links_processed_after_successful_api_run(self) -> None:
+        stats = SyncStats(downloaded=1)
+        with self.patch_photo_downloader(), \
+                mock.patch.object(cli, "VkClient", return_value=object()), \
+                mock.patch.object(cli, "fetch_saved_photos", return_value=stats):
+            got_stats, links, directory, state = cli._run(self.args())
+
+        self.assertIs(got_stats, stats)
+        self.assertEqual(links.downloaded, 2)
+        self.assertEqual(state.load(), {"1_2", "1_3"})
+        self.assertFalse(self.json_path.exists())
+        self.assertEqual(directory, self.root / "images")
+
+    def test_no_links_skips_json_on_api_error(self) -> None:
+        error = VkApiError(5, "invalid access_token")
+        with self.patch_photo_downloader(), \
+                mock.patch.object(cli, "VkClient", return_value=object()), \
+                mock.patch.object(cli, "fetch_saved_photos", side_effect=error):
+            with self.assertRaises(VkApiError):
+                cli._run(self.args("--no-links"))
+
+        self.assertEqual(self.downloader.downloaded, [])
+        self.assertTrue(self.json_path.exists())
 
 
 if __name__ == "__main__":

@@ -47,6 +47,9 @@ DATA_DIR: Path = PROJECT_ROOT / "data"
 IMAGES_DIR: Path = PROJECT_ROOT / "vk_images"
 STATE_FILE: Path = DATA_DIR / "downloaded.json"
 
+#: JSON-выгрузки PostScan со ссылками на картинки (обрабатываются дополнительно).
+VK_LINKS_DIR: Path = PROJECT_ROOT / "vk_links"
+
 #: Куда предлагать перенос скачанного. Пустая переменная ``MOVE_DIR`` отключает вопрос.
 MOVE_DIR: str = os.environ.get("MOVE_DIR", r"F:\img")
 
