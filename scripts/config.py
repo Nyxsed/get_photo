@@ -3,8 +3,9 @@
 Здесь и только здесь собраны константы и пути. Секреты читаются из переменных
 окружения, чтобы их было удобно держать вне репозитория:
 
-* ``VK_CLIENT_ID``     — id Standalone-приложения;
-* ``VK_CLIENT_SECRET`` — защищённый ключ приложения (нужен только для обмена code);
+* ``VK_CLIENT_ID``     — id приложения в сервисе авторизации VK ID;
+* ``VK_CLIENT_SECRET`` — сервисный ключ конфиденциального приложения (необязателен);
+* ``VK_REDIRECT_URI``  — доверенный redirect URL из настроек приложения;
 * ``VK_TOKEN``         — готовый access_token: позволяет запускать без вопросов в консоли;
 * ``VK_API_VERSION``   — версия API;
 * ``MOVE_DIR``         — куда переносить скачанное после просмотра;
@@ -27,15 +28,19 @@ STATE_FILE: Path = DATA_DIR / "downloaded.json"
 #: Куда предлагать перенос скачанного. Пустая переменная ``MOVE_DIR`` отключает вопрос.
 MOVE_DIR: str = os.environ.get("MOVE_DIR", r"F:\img")
 
-# --- VK OAuth ---------------------------------------------------------------
-CLIENT_ID: str = os.environ.get("VK_CLIENT_ID", "7867126")
+# --- VK ID OAuth ------------------------------------------------------------
+#: Приложение создано в сервисе авторизации VK ID (id.vk.ru).
+CLIENT_ID: str = os.environ.get("VK_CLIENT_ID", "54941731")
+#: Сервисный ключ — нужен только конфиденциальным приложениям при обмене code.
 CLIENT_SECRET: str = os.environ.get("VK_CLIENT_SECRET", "")
 
-REDIRECT_URI: str = "https://oauth.vk.ru/blank.html"
-SCOPES: tuple[str, ...] = ("friends", "photos", "wall", "fave", "offline")
+#: Должен символ в символ совпадать с «Доверенным redirect URL» в кабинете VK ID.
+REDIRECT_URI: str = os.environ.get("VK_REDIRECT_URI", "https://vk.ru/blank.html")
+#: Для fave.getPhotos нужен доступ к фотографиям.
+SCOPES: tuple[str, ...] = ("photos",)
 
-AUTHORIZE_URL: str = "https://oauth.vk.ru/authorize"
-TOKEN_URL: str = "https://oauth.vk.ru/access_token"
+AUTHORIZE_URL: str = "https://id.vk.ru/authorize"
+TOKEN_URL: str = "https://id.vk.ru/oauth2/auth"
 
 # --- VK API -----------------------------------------------------------------
 API_VERSION: str = os.environ.get("VK_API_VERSION", "5.199")

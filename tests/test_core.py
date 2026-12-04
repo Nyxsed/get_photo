@@ -9,6 +9,7 @@ import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
+from urllib.parse import quote
 
 import requests
 
@@ -58,6 +59,27 @@ class InterpretTests(unittest.TestCase):
     def test_code_in_query(self) -> None:
         parsed = auth.interpret("https://oauth.vk.ru/blank.html?code=abc123&state=1")
         self.assertEqual((parsed.kind, parsed.value), ("code", "abc123"))
+
+    def test_vk_id_redirect(self) -> None:
+        parsed = auth.interpret(
+            "https://vk.ru/blank.html?code=abc123&device_id=dev42&state=STATE123"
+        )
+        self.assertEqual(
+            parsed, auth.UserInput("code", "abc123", "dev42", "STATE123")
+        )
+
+    def test_vk_id_payload(self) -> None:
+        payload = '{"code":"abc123","state":"STATE123","type":"code_v2","device_id":"dev42"}'
+        parsed = auth.interpret(
+            "https://vk.ru/blank.html?payload=" + quote(payload, safe="")
+        )
+        self.assertEqual(
+            parsed, auth.UserInput("code", "abc123", "dev42", "STATE123")
+        )
+
+    def test_vk2_token(self) -> None:
+        token = "vk2.a.AB12CD34EF56GH78IJ90KL"
+        self.assertEqual(auth.interpret(token), auth.UserInput("token", token))
 
     def test_code_in_fragment(self) -> None:
         """Пример из инструкции: https://oauth.vk.ru/blank.html#code=TOKEN."""
@@ -423,13 +445,21 @@ class SecretTests(unittest.TestCase):
     def test_exchange_error_is_redacted(self) -> None:
         with mock.patch.object(auth.config, "CLIENT_SECRET", "x"):
             with self.assertRaises(auth.AuthError) as caught:
-                auth.exchange_code("abc", session=LeakySession())
+                auth.exchange_code(
+                    "abc",
+                    device_id="dev42",
+                    code_verifier="verifier",
+                    state="STATE123",
+                    session=LeakySession(),
+                )
         self.assert_clean(caught.exception)
 
-    def test_response_type_depends_on_secret(self) -> None:
-        for secret, expected in (("", "token"), ("x", "code")):
-            with mock.patch.object(auth.config, "CLIENT_SECRET", secret):
-                self.assertIn(f"response_type={expected}", auth.build_authorize_url())
+    def test_authorize_url_uses_pkce(self) -> None:
+        url = auth.build_authorize_url("challenge", "STATE123")
+        self.assertIn("response_type=code", url)
+        self.assertIn("code_challenge=challenge", url)
+        self.assertIn("code_challenge_method=S256", url)
+        self.assertIn(f"client_id={auth.config.CLIENT_ID}", url)
 
     def test_no_console_input(self) -> None:
         def closed(_: str) -> str:
