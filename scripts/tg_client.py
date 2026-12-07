@@ -70,7 +70,8 @@ class TelegramSession:
     """Подключение к Telegram: перебор медиа «Избранного» и их скачивание."""
 
     def __init__(self, api_id: str = config.TG_API_ID, api_hash: str = config.TG_API_HASH,
-                 session_path: Path = config.TG_SESSION) -> None:
+                 session_path: Path = config.TG_SESSION,
+                 phone: str = config.TG_PHONE) -> None:
         if not api_id or not api_hash:
             raise AuthError(
                 "Не заданы TG_API_ID и TG_API_HASH: создайте приложение на "
@@ -86,6 +87,7 @@ class TelegramSession:
         except ImportError:
             raise AuthError("Не установлен telethon: pip install -r requirements.txt") from None
 
+        self._phone = phone
         Path(session_path).parent.mkdir(parents=True, exist_ok=True)
         self._client = TelegramClient(str(session_path), api_id_number, api_hash)
 
@@ -93,8 +95,9 @@ class TelegramSession:
         from telethon import errors
 
         try:
-            # start() сам спросит телефон, код и пароль 2FA, если сессии ещё нет.
-            self._client.start()
+            # Если сессии ещё нет, start() спросит код и пароль 2FA,
+            # а телефон — только когда он не задан в настройках.
+            self._client.start(**({"phone": self._phone} if self._phone else {}))
         except (errors.RPCError, ConnectionError, TimeoutError) as exc:
             raise TelegramError(f"не удалось войти: {exc}") from exc
         return self

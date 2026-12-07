@@ -11,8 +11,10 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+from scripts import cli  # noqa: E402
 from scripts.auth import AuthError  # noqa: E402
 from scripts.downloader import DownloadError  # noqa: E402
+from scripts.mover import move_files  # noqa: E402
 from scripts.state import StateStore  # noqa: E402
 from scripts.tg_client import MediaItem, TelegramSession, classify  # noqa: E402
 from scripts.tg_sync import MediaDownloader, fetch_saved_media  # noqa: E402
@@ -191,6 +193,65 @@ class SessionConfigTests(unittest.TestCase):
             TelegramSession(api_id="", api_hash="")
         with self.assertRaises(AuthError):
             TelegramSession(api_id="abc", api_hash="hash")
+
+
+class SourceMenuTests(unittest.TestCase):
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+
+    def test_links_and_archive_need_files(self) -> None:
+        self.assertEqual(cli.available_sources(self.root / "l", self.root / "a"), ["vk", "telegram"])
+        (self.root / "l").mkdir()
+        (self.root / "l" / "x.json").write_text("{}", encoding="utf-8")
+        (self.root / "a").mkdir()
+        (self.root / "a" / "likes0.html").write_text("", encoding="utf-8")
+        self.assertEqual(cli.available_sources(self.root / "l", self.root / "a"), list(cli.SOURCES))
+
+    def test_menu_multiple_choice_after_bad_input(self) -> None:
+        with mock.patch("builtins.input", side_effect=["9", "2, 1"]), mock.patch("builtins.print"):
+            self.assertEqual(cli.ask_sources(["vk", "telegram"]), ["vk", "telegram"])
+
+    def test_menu_enter_means_all(self) -> None:
+        with mock.patch("builtins.input", return_value=""), mock.patch("builtins.print"):
+            self.assertEqual(cli.ask_sources(["vk", "telegram"]), ["vk", "telegram"])
+
+    def test_links_only_needs_no_token(self) -> None:
+        args = cli.build_parser().parse_args([
+            "--source", "links", "--links-dir", str(self.root),
+            "--images-dir", str(self.root / "i"), "--state-file", str(self.root / "s.json"),
+        ])
+        with mock.patch.object(cli.auth, "get_token") as get_token:
+            cli._run(args)
+        get_token.assert_not_called()
+
+
+class MoveVideoTests(unittest.TestCase):
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.source = self.root / "src"
+        self.source.mkdir()
+        for name in ("1.jpg", "2.MP4", "3.mp4.part"):
+            (self.source / name).write_bytes(b"x")
+
+    def names(self, folder: str) -> list[str]:
+        return sorted(path.name for path in (self.root / folder).glob("*"))
+
+    def test_video_goes_to_own_folder(self) -> None:
+        self.assertEqual(move_files(self.source, self.root / "img", self.root / "vid"), (2, 0))
+        self.assertEqual((self.names("img"), self.names("vid")), (["1.jpg"], ["2.MP4"]))
+        self.assertEqual(self.names("src"), ["3.mp4.part"])
+
+    def test_without_video_folder_everything_goes_together(self) -> None:
+        self.assertEqual(move_files(self.source, self.root / "img"), (2, 0))
+        self.assertEqual(self.names("img"), ["1.jpg", "2.MP4"])
+
+    def test_only_video_folder_leaves_photos(self) -> None:
+        self.assertEqual(move_files(self.source, None, self.root / "vid"), (1, 0))
+        self.assertEqual(self.names("src"), ["1.jpg", "3.mp4.part"])
 
 
 if __name__ == "__main__":

@@ -11,7 +11,9 @@
 * ``VK_TOKEN``         — готовый access_token: позволяет запускать без вопросов в консоли;
 * ``VK_API_VERSION``   — версия API;
 * ``MOVE_DIR``         — куда переносить скачанное после просмотра;
-* ``TG_API_ID`` / ``TG_API_HASH`` — ключи приложения Telegram (https://my.telegram.org).
+* ``MOVE_VIDEO_DIR``   — отдельная папка для переноса видео;
+* ``TG_API_ID`` / ``TG_API_HASH`` — ключи приложения Telegram (https://my.telegram.org);
+* ``TG_PHONE``         — телефон Telegram для первого входа.
 """
 
 from __future__ import annotations
@@ -44,18 +46,20 @@ def load_env_file(path: Path) -> None:
 load_env_file(PROJECT_ROOT / "config" / ".env")
 
 DATA_DIR: Path = PROJECT_ROOT / "data"
-IMAGES_DIR: Path = PROJECT_ROOT / "vk_images"
+IMAGES_DIR: Path = PROJECT_ROOT / "images"
 STATE_FILE: Path = DATA_DIR / "downloaded.json"
 
 #: JSON-выгрузки PostScan со ссылками на картинки (обрабатываются дополнительно).
-VK_LINKS_DIR: Path = PROJECT_ROOT / "vk_links"
+LINKS_DIR: Path = PROJECT_ROOT / "links"
 
-#: HTML-архив лайков VK (``vk_archive/photo/likes0.html`` …).
-VK_ARCHIVE_DIR: Path = PROJECT_ROOT / "vk_archive"
-VK_ARCHIVE_PHOTO_DIR: Path = VK_ARCHIVE_DIR / "photo"
+#: HTML-архив лайков VK (``archive/photo/likes0.html`` …).
+ARCHIVE_DIR: Path = PROJECT_ROOT / "archive"
+ARCHIVE_PHOTO_DIR: Path = ARCHIVE_DIR / "photo"
 
 #: Куда предлагать перенос скачанного. Пустая переменная ``MOVE_DIR`` отключает вопрос.
 MOVE_DIR: str = os.environ.get("MOVE_DIR", r"F:\img")
+#: Куда переносить видео. Пусто — туда же, куда и остальное (``MOVE_DIR``).
+MOVE_VIDEO_DIR: str = os.environ.get("MOVE_VIDEO_DIR", "").strip()
 
 # --- VK OAuth ---------------------------------------------------------------
 #: ``legacy`` — Implicit Flow (vk1-токен, работает с photos.get);
@@ -102,6 +106,8 @@ PAGE_SIZE: int = 50
 # --- Telegram («Избранное» = чат «Saved Messages») ---------------------------
 TG_API_ID: str = os.environ.get("TG_API_ID", "")
 TG_API_HASH: str = os.environ.get("TG_API_HASH", "")
+#: Телефон для первого входа (``+7...``); пусто — спросит в консоли.
+TG_PHONE: str = os.environ.get("TG_PHONE", "").strip()
 
 TG_MEDIA_DIR: Path = PROJECT_ROOT / "tg_media"
 TG_STATE_FILE: Path = DATA_DIR / "telegram_downloaded.json"

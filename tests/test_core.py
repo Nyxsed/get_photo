@@ -264,9 +264,9 @@ class SyncTests(unittest.TestCase):
             self.assertEqual(stats.skipped, 2)
 
     def test_known_is_skipped_even_if_file_absent(self) -> None:
-        """Папку vk_images чистят вручную — журнал важнее содержимого папки."""
+        """Папку images чистят вручную — журнал важнее содержимого папки."""
         with tempfile.TemporaryDirectory() as tmp:
-            images = Path(tmp) / "vk_images"
+            images = Path(tmp) / "images"
             state = StateStore(Path(tmp) / "state.json")
             state.save({"1_1"})
             client = FakeVkClient([[_photo(1, 1)]])
@@ -681,13 +681,13 @@ class DownloaderEdgeTests(unittest.TestCase):
 
 
 class LinkImportTests(unittest.TestCase):
-    """Картинки из JSON-выгрузок PostScan в vk_links/."""
+    """Картинки из JSON-выгрузок PostScan в links/."""
 
     def setUp(self) -> None:
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name)
-        self.links = self.root / "vk_links"
+        self.links = self.root / "links"
         self.links.mkdir()
         self.state = StateStore(self.root / "state.json")
 

@@ -1,6 +1,6 @@
-"""Дополнительный импорт картинок из JSON-выгрузок PostScan (``vk_links/*.json``).
+"""Дополнительный импорт картинок из JSON-выгрузок PostScan (``links/*.json``).
 
-Браузерное расширение PostScan складывает в ``vk_links`` файлы вида
+Браузерное расширение PostScan складывает в ``links`` файлы вида
 ``postscan_data_<дата>.json`` со списком фото и ссылками на CDN. Запуск по VK
 обрабатывает их отдельно от API:
 
@@ -103,7 +103,7 @@ def _photo_id(entry: dict[str, Any], url: str) -> str:
 def import_links(
     downloader: PhotoDownloader,
     state: StateStore,
-    links_dir: Path = config.VK_LINKS_DIR,
+    links_dir: Path = config.LINKS_DIR,
     stats: LinkStats | None = None,
     dry_run: bool = False,
 ) -> LinkStats:

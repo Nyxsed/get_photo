@@ -24,6 +24,63 @@ from .sync import SyncStats, fetch_saved_photos
 log = logging.getLogger(__name__)
 
 
+#: Порядок пунктов меню.
+SOURCES = ("links", "archive", "vk", "telegram")
+#: Что качать без опции ``--source`` и без консоли (планировщик, CI).
+DEFAULT_SOURCES = ("links", "archive", "vk")
+SOURCE_TITLES = {
+    "links": "links — JSON-выгрузки PostScan",
+    "archive": "архив — HTML-архив лайков VK",
+    "vk": "VK — альбом «Сохранённые фото»",
+    "telegram": "Telegram — «Избранное»",
+}
+
+
+def available_sources(links_dir: Path, archive_dir: Path) -> list[str]:
+    """Источники, из которых есть что качать: links и архив — только с файлами."""
+    has_files = {
+        "links": any(Path(links_dir).glob("*.json")),
+        "archive": any(Path(archive_dir).glob("likes*.html")),
+    }
+    return [name for name in SOURCES if has_files.get(name, True)]
+
+
+def ask_sources(available: list[str]) -> list[str]:
+    """Меню выбора: номера через запятую или пробел, Enter — всё."""
+    print("Откуда качать?")
+    for number, name in enumerate(available, 1):
+        print(f"  {number}. {SOURCE_TITLES[name]}")
+    while True:
+        answer = input("Номера через запятую (Enter — всё): ")
+        parts = answer.replace(",", " ").split()
+        if not parts:
+            return list(available)
+        valid = {str(number): name for number, name in enumerate(available, 1)}
+        if all(part in valid for part in parts):
+            chosen = {valid[part] for part in parts}
+            return [name for name in available if name in chosen]
+        print(f"Нужны номера от 1 до {len(available)}.")
+
+
+def _select_sources(args: argparse.Namespace) -> list[str]:
+    """Выбранные источники, без links и архива, в которых нет файлов."""
+    available = available_sources(args.links_dir, args.archive_dir)
+    if args.no_links and "links" in available:
+        available.remove("links")
+    if args.no_archive and "archive" in available:
+        available.remove("archive")
+
+    if args.source is None:
+        if sys.stdin and sys.stdin.isatty():
+            return ask_sources(available)
+        return [name for name in available if name in DEFAULT_SOURCES]
+
+    for name in args.source:
+        if name not in available:
+            log.warning("Источник %s пропущен: нет файлов или отключён.", name)
+    return [name for name in available if name in args.source]
+
+
 def _page_size(raw: str) -> int:
     value = int(raw)
     if not 1 <= value <= 50:
@@ -33,24 +90,25 @@ def _page_size(raw: str) -> int:
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        prog="vk_get_photo",
-        description="Скачивает сохранённые фото VK (и картинки из JSON-выгрузок PostScan) "
-                    "или фото и видео из «Избранного» Telegram.",
+        prog="get_photo",
+        description="Скачивает фото из VK, JSON-выгрузок PostScan и HTML-архива лайков, "
+                    "фото и видео из «Избранного» Telegram.",
         formatter_class=argparse.ArgumentDefaultsHelpFormatter,
     )
-    parser.add_argument("--source", choices=("vk", "telegram"), default="vk",
-                        help="откуда качать; telegram — чат «Избранное» (Saved Messages), фото и видео")
+    parser.add_argument("--source", nargs="+", choices=SOURCES, default=None,
+                        help="откуда качать, можно несколько; без опции спросит в консоли "
+                             "(без консоли — links, archive, vk)")
     parser.add_argument("--images-dir", type=Path, default=None,
                         help=f"куда складывать файлы (vk: {config.IMAGES_DIR}, telegram: {config.TG_MEDIA_DIR})")
-    parser.add_argument("--links-dir", type=Path, default=config.VK_LINKS_DIR,
+    parser.add_argument("--links-dir", type=Path, default=config.LINKS_DIR,
                         help="папка с JSON-выгрузками PostScan: их картинки качаются дополнительно "
-                             f"по urlBig, обработанные JSON удаляются (только vk; {config.VK_LINKS_DIR})")
+                             f"по urlBig, обработанные JSON удаляются (только vk; {config.LINKS_DIR})")
     parser.add_argument("--no-links", action="store_true",
                         help="не обрабатывать JSON-выгрузки из папки ссылок (только vk)")
-    parser.add_argument("--archive-dir", type=Path, default=config.VK_ARCHIVE_PHOTO_DIR,
+    parser.add_argument("--archive-dir", type=Path, default=config.ARCHIVE_PHOTO_DIR,
                         help="папка с HTML-архивом лайков (likes*.html); после успешной "
                              "обработки удаляется, отсутствие — шаг пропускается "
-                             f"(только vk; {config.VK_ARCHIVE_PHOTO_DIR})")
+                             f"(только vk; {config.ARCHIVE_PHOTO_DIR})")
     parser.add_argument("--no-archive", action="store_true",
                         help="не обрабатывать HTML-архив лайков (только vk)")
     parser.add_argument("--state-file", type=Path, default=None,
@@ -103,13 +161,18 @@ def _open_folder(directory: Path) -> None:
 
 
 def _offer_move(directory: Path) -> bool:
-    """Спросить о переносе файлов в ``config.MOVE_DIR``; False — перенос не удался."""
+    """Спросить о переносе файлов в ``MOVE_DIR`` / ``MOVE_VIDEO_DIR``; False — не удался."""
     # Без консоли (планировщик, CI) спрашивать некого.
-    if not config.MOVE_DIR or not sys.stdin or not sys.stdin.isatty():
+    if not (config.MOVE_DIR or config.MOVE_VIDEO_DIR) or not sys.stdin or not sys.stdin.isatty():
         return True
-    target = Path(config.MOVE_DIR)
+    target = Path(config.MOVE_DIR) if config.MOVE_DIR else None
+    video_target = Path(config.MOVE_VIDEO_DIR) if config.MOVE_VIDEO_DIR else None
+    places = [str(target)] if target else []
+    if video_target:
+        places.append(f"видео — в {video_target}")
+    question = f"Переносить в {', '.join(places)}?" if target else f"Переносить {places[0]}?"
     try:
-        answer = input(f"Переносить в {target}? [y/N]: ")
+        answer = input(f"{question} [y/N]: ")
     except (EOFError, KeyboardInterrupt):
         print()
         return True
@@ -117,9 +180,9 @@ def _offer_move(directory: Path) -> bool:
         return True
 
     try:
-        moved, failed = move_files(directory, target)
+        moved, failed = move_files(directory, target, video_target)
     except OSError as exc:
-        log.error("Не удалось перенести в %s: %s", target, exc)
+        log.error("Не удалось перенести файлы: %s", exc)
         return False
     log.info("Перенесено файлов: %s, ошибок: %s", moved, failed)
     return failed == 0
@@ -163,7 +226,8 @@ def _run(args: argparse.Namespace) -> tuple[SyncStats, ArchiveStats, LinkStats, 
     токен — без него он пропускается), а исключение уходит наверх уже после
     них. Ctrl+C прерывает всё сразу.
     """
-    telegram = args.source == "telegram"
+    sources = args.source or DEFAULT_SOURCES
+    telegram = "telegram" in sources
     images_dir = args.images_dir or (config.TG_MEDIA_DIR if telegram else config.IMAGES_DIR)
     state_file = args.state_file or (config.TG_STATE_FILE if telegram else config.STATE_FILE)
     state = StateStore(state_file)
@@ -189,19 +253,20 @@ def _run(args: argparse.Namespace) -> tuple[SyncStats, ArchiveStats, LinkStats, 
     client: VkClient | None = None
     failure: BaseException | None = None
     try:
-        token = args.token or auth.get_token()
-        client = VkClient(token)
-        stats = fetch_saved_photos(
-            client=client,
-            downloader=downloader,
-            state=state,
-            page_size=args.page_size,
-            max_pages=args.max_pages,
-            limit=args.limit,
-            stop_after_known=stop_after_known,
-            dry_run=args.dry_run,
-            retry_deferred=args.retry_deferred,
-        )
+        if "vk" in sources or "archive" in sources:
+            client = VkClient(args.token or auth.get_token())
+        if "vk" in sources:
+            stats = fetch_saved_photos(
+                client=client,
+                downloader=downloader,
+                state=state,
+                page_size=args.page_size,
+                max_pages=args.max_pages,
+                limit=args.limit,
+                stop_after_known=stop_after_known,
+                dry_run=args.dry_run,
+                retry_deferred=args.retry_deferred,
+            )
     except KeyboardInterrupt:
         raise
     except Exception as exc:  # дополнительные источники надо обработать, даже если VK упал
@@ -210,7 +275,8 @@ def _run(args: argparse.Namespace) -> tuple[SyncStats, ArchiveStats, LinkStats, 
     if failure is not None:
         log.warning("VK-этап завершился ошибкой — всё равно обрабатываю архив лайков и JSON-выгрузки.")
     try:
-        archive = _import_archive(args, downloader, state, client)
+        if "archive" in sources:
+            archive = _import_archive(args, downloader, state, client)
     except KeyboardInterrupt:
         raise
     except Exception as exc:  # не затираем исходную ошибку VK и идём к JSON
@@ -219,7 +285,8 @@ def _run(args: argparse.Namespace) -> tuple[SyncStats, ArchiveStats, LinkStats, 
             failure = exc
 
     try:
-        links = _import_links(args, downloader, state)
+        if "links" in sources:
+            links = _import_links(args, downloader, state)
     except KeyboardInterrupt:
         raise
     except Exception as exc:  # не затираем исходную ошибку VK
@@ -240,6 +307,36 @@ def main(argv: list[str] | None = None) -> int:
         log.error("Отрицательные значения в --limit/--max-pages/--stop-after-known недопустимы.")
         return 2
 
+    try:
+        sources = _select_sources(args)
+    except (EOFError, KeyboardInterrupt):
+        log.error("Прервано пользователем.")
+        return 130
+    if not sources:
+        log.warning("Качать нечего.")
+        return 0
+
+    groups = [[name for name in sources if name != "telegram"]]
+    if "telegram" in sources:
+        groups.append(["telegram"])
+    groups = [group for group in groups if group]
+
+    result = 0
+    for group in groups:
+        options = argparse.Namespace(**{**vars(args), "source": group})
+        # Свои папка и журнал из командной строки — только для первой группы:
+        # VK и Telegram не должны писать в один журнал.
+        if group == ["telegram"] and len(groups) > 1:
+            options.images_dir = options.state_file = None
+        code = _run_group(options)
+        if code == 130:
+            return code
+        result = max(result, code)
+    return result
+
+
+def _run_group(args: argparse.Namespace) -> int:
+    """Скачать одну группу источников, вывести итог и вернуть код возврата."""
     try:
         stats, archive, links, directory, state = _run(args)
     except KeyboardInterrupt:

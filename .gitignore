@@ -10,10 +10,10 @@ venv/
 config/
 token.json
 data/
-vk_images/
+/images/
 tg_media/
-vk_links/
-vk_archive/
+/links/
+/archive/
 *.session
 *.session-journal
 *.part

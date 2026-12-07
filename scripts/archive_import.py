@@ -1,4 +1,4 @@
-"""Дополнительный импорт фото из HTML-архива лайков VK (``vk_archive/photo``).
+"""Дополнительный импорт фото из HTML-архива лайков VK (``archive/photo``).
 
 В архиве лежат страницы ``likes0.html``, ``likes1.html`` … со списком
 понравившихся фотографий. Каждая запись — ``div class='item__main'`` со
@@ -122,11 +122,11 @@ def _fetch_photo(client: VkClient, photo_id: str) -> dict | None:
 
 
 def _remove_archive(directory: Path, stats: ArchiveStats) -> None:
-    """Удалить папку архива целиком; пустую ``vk_archive`` рядом — тоже."""
+    """Удалить папку архива целиком; пустую ``archive`` рядом — тоже."""
     try:
         shutil.rmtree(directory)
-        # По умолчанию архив — vk_archive/photo: убираем и опустевший vk_archive.
-        if directory.parent.name == "vk_archive":
+        # По умолчанию архив — archive/photo: убираем и опустевший archive.
+        if directory.parent.name == "archive":
             try:
                 directory.parent.rmdir()
             except OSError:
@@ -179,7 +179,7 @@ def import_archive(
     downloader: PhotoDownloader,
     state: StateStore,
     client: VkClient,
-    archive_dir: Path = config.VK_ARCHIVE_PHOTO_DIR,
+    archive_dir: Path = config.ARCHIVE_PHOTO_DIR,
     stats: ArchiveStats | None = None,
     dry_run: bool = False,
     defer_after: int = config.DEFER_AFTER_RUNS,

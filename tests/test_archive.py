@@ -1,4 +1,4 @@
-"""Проверки импорта из HTML-архива лайков (``vk_archive/photo``)."""
+"""Проверки импорта из HTML-архива лайков (``archive/photo``)."""
 
 from __future__ import annotations
 
@@ -255,8 +255,8 @@ class ImportTests(TempArchiveCase):
         self.assertEqual((stats.downloaded, stats.skipped), (0, 1))
         self.assertFalse(self.archive.exists())
 
-    def test_default_layout_removes_empty_vk_archive(self) -> None:
-        parent = self.root / "vk_archive"
+    def test_default_layout_removes_empty_archive(self) -> None:
+        parent = self.root / "archive"
         directory = parent / "photo"
         directory.mkdir(parents=True)
         (directory / "likes0.html").write_bytes(_html("-1_1").encode("cp1251"))
